@@ -25,6 +25,7 @@ import {
   type LocalYoloRunResult,
 } from '@/src/lib/dental-ai/yolo-onnx';
 import { runOnDeviceRlEnsemble, type RlEnsembleSummary } from '@/src/lib/dental-ai/rl-ensemble';
+import { buildLocalExplanationMarkdown } from '@/src/lib/dental-ai/local-assistant';
 
 export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PEDIATRIC' }) {
   const { user } = useAuth();
@@ -124,6 +125,16 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
           })
         : null;
       setRlEnsemble(ensemble);
+      // Automatically generate 100% local zero-API-key clinical screening summary
+      setAgnesSummary(
+        buildLocalExplanationMarkdown({
+          context,
+          symptomsText: symptomsNote,
+          quality: q,
+          yolo,
+          ensemble,
+        })
+      );
 
       if (consentForRl && user) {
         setBusyStep('3/3 Menyimpan hasil deteksi ke Neon DB + Cloudflare R2 untuk Reinforcement Learning...');
@@ -218,8 +229,19 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
         } as Record<string, unknown>),
       });
       setAgnesSummary(text);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Agnes AI belum dikonfigurasi atau sedang tidak tersedia.');
+    } catch {
+      // Zero-API-key fallback: generate explanation locally when AGNES_API_KEY is not set
+      if (quality) {
+        setAgnesSummary(
+          buildLocalExplanationMarkdown({
+            context,
+            symptomsText: symptomsNote,
+            quality,
+            yolo: yoloResult,
+            ensemble: rlEnsemble,
+          })
+        );
+      }
     } finally {
       setAgnesLoading(false);
     }

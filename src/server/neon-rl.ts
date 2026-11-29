@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
 import { DENTAL_YOLO_CLASSES } from '@/src/lib/dental-ai/yolo-onnx';
@@ -74,25 +75,41 @@ interface LocalRlLedger {
   }>;
 }
 
-const LOCAL_LEDGER_PATH = path.join(process.cwd(), 'private', 'rl-local-store.json');
+function resolveLocalLedgerPath(): string {
+  if (process.env.VERCEL === '1' || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), 'drgigi-rl-local-store.json');
+  }
+  return path.join(process.cwd(), 'private', 'rl-local-store.json');
+}
+
+const FALLBACK_TMP_LEDGER_PATH = path.join(os.tmpdir(), 'drgigi-rl-local-store.json');
 
 async function readLocalLedger(): Promise<LocalRlLedger> {
-  try {
-    const raw = await readFile(LOCAL_LEDGER_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<LocalRlLedger>;
-    return {
-      detections: Array.isArray(parsed.detections) ? parsed.detections : [],
-      feedback: Array.isArray(parsed.feedback) ? parsed.feedback : [],
-      exports: Array.isArray(parsed.exports) ? parsed.exports : [],
-    };
-  } catch {
-    return { detections: [], feedback: [], exports: [] };
+  for (const candidate of [resolveLocalLedgerPath(), FALLBACK_TMP_LEDGER_PATH, path.join(process.cwd(), 'private', 'rl-local-store.json')]) {
+    try {
+      const raw = await readFile(candidate, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<LocalRlLedger>;
+      return {
+        detections: Array.isArray(parsed.detections) ? parsed.detections : [],
+        feedback: Array.isArray(parsed.feedback) ? parsed.feedback : [],
+        exports: Array.isArray(parsed.exports) ? parsed.exports : [],
+      };
+    } catch {
+      // try next path
+    }
   }
+  return { detections: [], feedback: [], exports: [] };
 }
 
 async function writeLocalLedger(ledger: LocalRlLedger): Promise<void> {
-  await mkdir(path.dirname(LOCAL_LEDGER_PATH), { recursive: true });
-  await writeFile(LOCAL_LEDGER_PATH, JSON.stringify(ledger, null, 2), 'utf8');
+  const target = resolveLocalLedgerPath();
+  try {
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, JSON.stringify(ledger, null, 2), 'utf8');
+  } catch {
+    await mkdir(path.dirname(FALLBACK_TMP_LEDGER_PATH), { recursive: true });
+    await writeFile(FALLBACK_TMP_LEDGER_PATH, JSON.stringify(ledger, null, 2), 'utf8');
+  }
 }
 
 export function getNeonDatabaseUrl(): string | null {

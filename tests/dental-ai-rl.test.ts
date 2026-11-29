@@ -19,6 +19,7 @@ vi.mock('@neondatabase/serverless', () => ({
 
 import { computeImageQualityFromRgba } from '../src/lib/dental-ai/opencv-quality';
 import { build24DimRlState } from '../src/lib/dental-ai/rl-ensemble';
+import { buildLocalExplanationMarkdown, runLocalConsultationReply } from '../src/lib/dental-ai/local-assistant';
 import {
   computeLetterboxMeta,
   decodeYoloTensor,
@@ -568,5 +569,63 @@ describe('Neon + R2 Reinforcement Learning API routes', () => {
     });
     expect(stateVec).toHaveLength(24);
     expect(Array.from(stateVec).every(Number.isFinite)).toBe(true);
+
+    // Verify 100% zero-API-key local explanation & consultation assistant
+    const md = buildLocalExplanationMarkdown({
+      context: 'ADULT',
+      patientName: 'Budi',
+      patientAge: '29',
+      symptomsText: 'gigi geraham ngilu saat dingin',
+      quality: {
+        engine: 'canvas-fallback',
+        width: 256,
+        height: 256,
+        sharpnessScore: 120,
+        brightnessMean: 140,
+        contrastStdDev: 42,
+        glareRatio: 0.02,
+        oralColorScore: 0.65,
+        overallScore: 90,
+        passed: true,
+        issues: [],
+        recommendations: [],
+      },
+      yolo: {
+        engine: 'onnx-wasm',
+        modelId: 'dental-yolo-tiny-rl',
+        modelVersion: 'rl-ppo-onnx-v1',
+        modelSource: 'r2-worker',
+        inputSize: 256,
+        inferenceMs: 11,
+        imageWidth: 256,
+        imageHeight: 256,
+        detections: [],
+        yoloLabelTxt: '',
+        notice: 'lokal',
+      },
+      ensemble: null,
+    });
+    expect(md).toContain('Rp0');
+
+    const reply = await runLocalConsultationReply({
+      message: 'Gigi saya ngilu sekali saat minum es',
+      turnCount: 1,
+    });
+    expect(reply).toContain('K02.9');
+
+    // Verify Vercel serverless /tmp fallback works without EROFS
+    vi.stubEnv('VERCEL', '1');
+    const vercelSave = await rlDetectionsRoute.POST(
+      apiReq('rl/detections', 'patient-a', 'POST', {
+        context: 'ADULT',
+        qualityMetrics: { passed: true, overallScore: 88 },
+        aiProvider: 'onnx-wasm',
+        modelId: 'dental-yolo-tiny-rl',
+        modelVersion: 'rl-ppo-onnx-v1',
+        rawDetections: [],
+        consentForRl: true,
+      })
+    );
+    expect(vercelSave.status).toBe(200);
   });
 });

@@ -1,6 +1,7 @@
 'use client';
 import ScreeningWorkflow from '../../components/clinical/ScreeningWorkflow';
 import LocalDentalAiPanel from '../../components/clinical/LocalDentalAiPanel';
+import { runFullLocalCheckupAnalysis } from '../../src/lib/dental-ai/local-assistant';
 import { boxStyle, screeningState } from '../../src/server/analysis-state';
 
 import { useState, useRef, useEffect } from 'react';
@@ -348,13 +349,26 @@ IMPORTANT: Output all text, explanations, and markdown reports in ${language ===
       
       const mediaParts = await Promise.all(mediaItems.map(fileToGenerativePart));
 
-      setLoadingStep('Menganalisis rongga gigi dengan Agnes AI...');
+      setLoadingStep('Menjalankan AI Pemeriksaan Gigi (ONNX-RL Lokal / Cloud Failover)...');
 
-      const responseText = await safeCallGeminiAnalyze({
-        systemInstruction: SYSTEM_INSTRUCTION,
-        prompt,
-        images: mediaParts
-      }, controller.signal);
+      let responseText = '';
+      try {
+        responseText = await safeCallGeminiAnalyze({
+          systemInstruction: SYSTEM_INSTRUCTION,
+          prompt,
+          images: mediaParts
+        }, controller.signal);
+      } catch {
+        // Automatic Rp0 zero-API-key fallback using our 4 trained ONNX + PPO RL models!
+        const localReport = await runFullLocalCheckupAnalysis({
+          context: 'ADULT',
+          sources: mediaItems.map(m => m.file || m.url),
+          patientName,
+          patientAge,
+          symptomsText: symptoms,
+        });
+        responseText = JSON.stringify(localReport);
+      }
 
       setLoadingStep('Menyusun rekam medis digital...');
 

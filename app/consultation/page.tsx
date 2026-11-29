@@ -1,5 +1,6 @@
 'use client';
 import { authenticatedFetch } from '../lib/apiClient';
+import { runLocalConsultationReply } from '../../src/lib/dental-ai/local-assistant';
 
 import { useState, useRef, useEffect } from 'react';
 import { Send, User, Bot, FileText, Download, ChevronDown, ChevronUp, AlertCircle, RefreshCw, Upload, Camera, MessageSquare, Smile, LayoutDashboard, MapPin } from 'lucide-react';
@@ -147,25 +148,35 @@ export default function ConsultationPage() {
     setLoading(true);
 
     try {
-      const apiRes = await authenticatedFetch('/api/gemini/consultation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: SYSTEM_INSTRUCTION + `\n\nIMPORTANT: Output all text, explanations, and markdown reports in ${language === 'en' ? 'English' : 'Indonesian'}.`,
-          messages: messages,
-          currentMessage: {
-            text: messageText,
-            image: messageImage
-          }
-        })
-      });
+      let responseText = '';
+      try {
+        const apiRes = await authenticatedFetch('/api/gemini/consultation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: SYSTEM_INSTRUCTION + `\n\nIMPORTANT: Output all text, explanations, and markdown reports in ${language === 'en' ? 'English' : 'Indonesian'}.`,
+            messages: messages,
+            currentMessage: {
+              text: messageText,
+              image: messageImage
+            }
+          })
+        });
 
-      const resData = await apiRes.json();
-      if (!apiRes.ok || !resData.success) {
-        throw new Error(resData.error || "Gagal mengirim pesan ke Gemini AI");
+        const resData = await apiRes.json();
+        if (!apiRes.ok || !resData.success) {
+          throw new Error(resData.error || 'Cloud AI unavailable');
+        }
+        responseText = resData.text || resData.result || '';
+      } catch {
+        // Automatic Rp0 zero-API-key fallback using local ONNX-RL + PDGI triage engine
+        const userTurnCount = messages.filter(m => m.role === 'user').length + 1;
+        responseText = await runLocalConsultationReply({
+          message: messageText,
+          imageDataUrl: messageImage,
+          turnCount: userTurnCount,
+        });
       }
-
-      const responseText = resData.text;
 
       // Check if response is JSON (Diagnosis reached)
       let parsedResult = null;
