@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { Stethoscope, MessageSquareText, ShieldCheck, Activity, Settings, Type, Contrast, Globe, Smile, MapPin, Navigation } from 'lucide-react';
+import { Stethoscope, MessageSquareText, ShieldCheck, Activity, Settings, Type, Contrast, Globe, Smile } from 'lucide-react';
 import { useAccessibility } from '../components/AccessibilityProvider';
 import { useLanguage } from '../components/LanguageProvider';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 import LoginButton from '../components/LoginButton';
 
@@ -12,40 +12,6 @@ export default function Home() {
   const { textSize, setTextSize, highContrast, setHighContrast } = useAccessibility();
   const { language, setLanguage, t } = useLanguage();
   const [showSettings, setShowSettings] = useState(false);
-  const [locationStatus, setLocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  const [location, setLocation] = useState<{lat: number, lng: number} | null>(null);
-
-  const requestLocation = () => {
-    setLocationStatus('loading');
-    if (typeof window !== 'undefined' && 'geolocation' in navigator) {
-      try {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            setLocation({
-              lat: position.coords.latitude,
-              lng: position.coords.longitude
-            });
-            setLocationStatus('success');
-          },
-          (error) => {
-            // Geolocation permissions inside iframes or denied by user
-            console.warn("Location not accessible in current environment:", error?.message || 'Access denied or unavailable');
-            setLocationStatus('error');
-          },
-          {
-            enableHighAccuracy: false,
-            timeout: 8000,
-            maximumAge: 60000
-          }
-        );
-      } catch (err) {
-        console.warn("Geolocation exception:", err);
-        setLocationStatus('error');
-      }
-    } else {
-      setLocationStatus('error');
-    }
-  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-emerald-100 selection:text-emerald-900">
@@ -59,8 +25,7 @@ export default function Home() {
             <span className="font-bold text-xl tracking-tight text-slate-800">{t('common.appName')}</span>
           </div>
           <div className="flex items-center gap-4">
-            <Link href="/rl-studio" className="text-sm font-semibold text-indigo-700">RL Studio</Link>
-            <Link href="/sonri" className="text-sm font-semibold text-emerald-700">Ruang SONRI</Link><LoginButton />
+            <LoginButton />
             <button onClick={() => setShowSettings(!showSettings)} className="p-2 rounded-full hover:bg-slate-100 transition-colors">
               <Settings size={20} />
             </button>
@@ -132,58 +97,6 @@ export default function Home() {
             <p className="text-lg text-slate-600 mb-8 leading-relaxed">
               {t('home.description')}
             </p>
-          </div>
-
-          {/* Quick Find Nearest Clinic Banner */}
-          <div className="bg-emerald-50 rounded-2xl p-6 mb-10 border border-emerald-100 flex flex-col md:flex-row items-center justify-between gap-6 overflow-hidden relative">
-            <div className="absolute -right-6 -top-6 text-emerald-200/50 rotate-12 pointer-events-none">
-              <MapPin size={120} />
-            </div>
-            
-            <div className="text-left relative z-10 flex-1">
-              <h2 className="text-xl md:text-2xl font-bold text-emerald-900 flex items-center gap-2 mb-2">
-                <MapPin className="text-emerald-500" size={24} /> 
-                Cari Dental Clinic, Dental & Rumah Sakit Terdekat
-              </h2>
-              <p className="text-emerald-700/80 mb-0">
-                Temukan rekomendasi dental clinic, dokter gigi dental care, dan rumah sakit terdekat di sekitar Anda.
-              </p>
-            </div>
-            
-            <div className="relative z-10 w-full md:w-auto">
-              {locationStatus === 'idle' && (
-                <button 
-                  onClick={requestLocation}
-                  className="w-full md:w-auto bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-3 rounded-xl font-bold transition-all shadow-md flex items-center justify-center gap-2"
-                >
-                  <Navigation size={18} />
-                  Akses Lokasi Saya
-                </button>
-              )}
-              {locationStatus === 'loading' && (
-                <button 
-                  disabled
-                  className="w-full md:w-auto bg-emerald-200 text-emerald-800 px-6 py-3 rounded-xl font-bold flex items-center justify-center gap-2"
-                >
-                  <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-emerald-800"></div>
-                  Mencari Lokasi...
-                </button>
-              )}
-              {locationStatus === 'success' && location && (
-                <Link 
-                  href={`/clinics?lat=${location.lat}&lng=${location.lng}`}
-                  className="w-full md:w-auto bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl font-bold transition-all shadow-md flex items-center justify-center gap-2"
-                >
-                  Lihat Faskes Terdekat &rarr;
-                </Link>
-              )}
-              {locationStatus === 'error' && (
-                <div className="flex flex-col items-center gap-2 border border-rose-200 bg-rose-50 p-3 rounded-xl text-rose-600 text-sm">
-                  <span>Gagal mengakses lokasi.</span>
-                  <Link href="/clinics" className="font-bold underline hover:text-rose-800">Cari Manual Saja</Link>
-                </div>
-              )}
-            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 justify-center max-w-4xl mx-auto">
