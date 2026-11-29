@@ -8,11 +8,12 @@ const nextConfig: NextConfig = {
   // Vercel's instrumented CommonJS loader cannot require jose's ESM entry.
   // Bundle this dependency chain so authentication can initialize on Node 24.
   transpilePackages: ['firebase-admin', 'jwks-rsa', 'jose'],
-  outputFileTracingIncludes: { '/api/screenings': ['./node_modules/heic-decode/**/*', './node_modules/libheif-js/**/*'] },
+  outputFileTracingIncludes: { '/api/vision-lab': ['./research/oral-vision/run_local.py'], '/api/screenings': ['./node_modules/heic-decode/**/*', './node_modules/libheif-js/**/*'] },
   experimental: {
     cpus: 1,
     memoryBasedWorkersCount: true,
   },
+  async headers() { return [{ source: '/ort/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] }]; },
   images: {
     remotePatterns: [
       {

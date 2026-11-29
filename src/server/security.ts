@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { assertFirebaseStagingRuntime } from '../config/firebase';
+import { assertResearchPreviewEnvironment, researchPreviewEnabled, researchPreviewRequestAllowed } from './research-preview';
 
 export type Principal = { uid: string; role: 'patient' | 'doctor' | 'admin'; email?: string; clinicalReviewer?: boolean; datasetScopes?: string[] };
 export class ApiError extends Error {
@@ -11,7 +12,12 @@ export function principalFromClaims(token: { uid: string; role?: unknown; email?
 export async function authenticate(req: NextRequest): Promise<Principal> {
   const header = req.headers.get('authorization');
   if (!header?.startsWith('Bearer ') || header.length > 8192) throw new ApiError(401, 'Authentication required');
-  if (process.env.SONRI_RESEARCH_PREVIEW === '1') throw new ApiError(503, 'Research preview: clinical storage and account workflows are disabled');
+  if (researchPreviewEnabled()) {
+    assertResearchPreviewEnvironment();
+    if (!researchPreviewRequestAllowed(req.method, req.nextUrl.pathname)) {
+      throw new ApiError(503, 'Research preview: clinical storage and account workflows are disabled');
+    }
+  }
   try {
     assertFirebaseStagingRuntime();
     const { adminAuth } = await import('../lib/firebase-admin');
@@ -79,6 +85,10 @@ export async function readJson(req: NextRequest, maxBytes = 750_000): Promise<Re
 export function api(handler: (req: NextRequest, p: Principal) => Promise<unknown>) {
   return async (req: NextRequest) => {
     try {
+      if (researchPreviewEnabled()) {
+        assertResearchPreviewEnvironment();
+        if (!researchPreviewRequestAllowed(req.method, req.nextUrl.pathname)) throw new ApiError(503, 'Patient and cloud APIs are unavailable on the isolated research Preview');
+      }
       const p = await authenticate(req);
       const result = await handler(req, p);
       const response = result instanceof NextResponse ? result : NextResponse.json(result);

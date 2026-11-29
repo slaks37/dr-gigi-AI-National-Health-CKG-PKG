@@ -18,7 +18,7 @@ dataset-private/
 checkpoints/
 *.safetensors
 *.pt
-
+*.pth
 .next-workflow/
 .venv*/
 __pycache__/
@@ -26,5 +26,9 @@ __pycache__/
 .pytest_cache/
 .vercel/
 *.onnx
+*.onnx.data
 *.h5
-.vercel
+
+# Generated pinned browser runtime; model weights are never public assets.
+public/ort/
+public/browser-ai/
