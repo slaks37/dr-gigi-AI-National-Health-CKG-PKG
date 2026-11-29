@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +18,7 @@ vi.mock('@neondatabase/serverless', () => ({
 }));
 
 import { computeImageQualityFromRgba } from '../src/lib/dental-ai/opencv-quality';
+import { build24DimRlState } from '../src/lib/dental-ai/rl-ensemble';
 import {
   computeLetterboxMeta,
   decodeYoloTensor,
@@ -467,5 +471,102 @@ describe('Neon + R2 Reinforcement Learning API routes', () => {
     const exp = await expRes.json();
     expect(exp.stats.total).toBe(1);
     expect(exp.r2_manifest_key).toBe('exports/rlb_1/manifest.jsonl');
+  });
+
+  it('supports legacy { messages, currentMessage } consultation contract and zero-config local RL fallback', async () => {
+    vi.stubEnv('AGNES_API_KEY', 'test-agnes-key-legacy');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'Silakan periksakan gigi geraham Anda ke dokter gigi.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+    );
+
+    const legacyRes = await consultationRoute.POST(
+      apiReq('gemini/consultation', 'patient-a', 'POST', {
+        messages: [{ role: 'model', text: 'Halo!' }],
+        currentMessage: { text: 'Geraham saya berlubang kecil' },
+      })
+    );
+    expect(legacyRes.status).toBe(200);
+    const legacyBody = await legacyRes.json();
+    expect(legacyBody.text).toContain('dokter gigi');
+    expect(legacyBody.result).toBe(legacyBody.text);
+
+    // Without NEON_DATABASE_URL, RL detection & feedback succeed cleanly via local ledger fallback
+    vi.unstubAllEnvs();
+    const localSave = await rlDetectionsRoute.POST(
+      apiReq('rl/detections', 'patient-a', 'POST', {
+        context: 'ADULT',
+        qualityMetrics: { passed: true, overallScore: 86 },
+        aiProvider: 'onnx-wasm',
+        modelId: 'dental-yolo-tiny-rl',
+        modelVersion: 'rl-ppo-onnx-v1',
+        rawDetections: [],
+        consentForRl: true,
+      })
+    );
+    expect(localSave.status).toBe(200);
+    const localData = await localSave.json();
+    expect(localData.storage.neon_db).toBe('LOCAL_LEDGER_STORED');
+
+    const localFb = await rlFeedbackRoute.POST(
+      apiReq('rl/feedback', 'patient-a', 'POST', {
+        detectionId: localData.detection_id,
+        feedbackType: 'approve',
+      })
+    );
+    expect(localFb.status).toBe(200);
+    expect((await localFb.json()).reward_score).toBe(0.7);
+  });
+
+  it('verifies all 4 trained ONNX + RL artifacts, SHA-256 hashes, and RL metric gains', async () => {
+    const modelDir = path.join(process.cwd(), 'public', 'dental-rl-models');
+    const manifest = JSON.parse(await readFile(path.join(modelDir, 'manifest.json'), 'utf8'));
+
+    for (const key of ['dental_yolo_tiny_rl', 'oral_classifier_7c_rl', 'quality_gate_mlp', 'rl_ppo_policy'] as const) {
+      const entry = manifest.models[key];
+      const bytes = await readFile(path.join(modelDir, entry.filename));
+      const sha = createHash('sha256').update(bytes).digest('hex');
+      expect(bytes.byteLength).toBe(entry.bytes);
+      expect(sha).toBe(entry.sha256);
+    }
+
+    expect(manifest.models.dental_yolo_tiny_rl.metrics_post_rl.f1).toBeGreaterThan(
+      manifest.models.dental_yolo_tiny_rl.metrics_pre_rl.f1
+    );
+    expect(manifest.models.oral_classifier_7c_rl.metrics_post_rl.accuracy).toBeGreaterThan(
+      manifest.models.oral_classifier_7c_rl.metrics_pre_rl.accuracy
+    );
+    expect(manifest.models.rl_ppo_policy.metrics_post_rl.mean_reward).toBeGreaterThan(
+      manifest.models.rl_ppo_policy.metrics_pre_rl.mean_reward
+    );
+
+    const stateVec = build24DimRlState({
+      quality: {
+        engine: 'canvas-fallback',
+        width: 256,
+        height: 256,
+        sharpnessScore: 120,
+        brightnessMean: 140,
+        contrastStdDev: 42,
+        glareRatio: 0.02,
+        oralColorScore: 0.65,
+        overallScore: 90,
+        passed: true,
+        issues: [],
+        recommendations: [],
+      },
+      yoloClassMaxScores: [0.85, 0.1, 0.05, 0.02, 0.01, 0.02, 0.01, 0.01, 0.01, 0.2],
+      classifierProbs: [0.02, 0.9, 0.02, 0.01, 0.01, 0.01, 0.03],
+      symptomUrgent: true,
+    });
+    expect(stateVec).toHaveLength(24);
+    expect(Array.from(stateVec).every(Number.isFinite)).toBe(true);
   });
 });

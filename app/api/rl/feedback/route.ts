@@ -3,7 +3,7 @@ import { api, ApiError, readJson } from '@/src/server/security';
 import {
   boxesToYoloTxt,
   getRlDetectionById,
-  isNeonRlConfigured,
+  getRlStorageBackend,
   recordRlFeedback,
   type RlBoundingBox,
 } from '@/src/server/neon-rl';
@@ -41,10 +41,7 @@ const FeedbackSchema = z.object({
 });
 
 export const POST = api(async (req, principal) => {
-  if (!isNeonRlConfigured()) {
-    throw new ApiError(503, 'NEON_DATABASE_URL belum dikonfigurasi untuk Reinforcement Learning.');
-  }
-
+  const backend = getRlStorageBackend();
   const body = await readJson(req, 500_000);
   const parsed = FeedbackSchema.safeParse(body);
   if (!parsed.success) {
@@ -118,7 +115,7 @@ export const POST = api(async (req, principal) => {
     reward_score: result.reward,
     yolo_label_r2_key: yoloLabelR2Key,
     storage: {
-      neon_db: 'UPDATED',
+      neon_db: backend === 'neon-postgres' ? 'UPDATED' : 'LOCAL_LEDGER_UPDATED',
       cloudflare_r2_worker: r2SyncStatus,
     },
   };

@@ -4,8 +4,8 @@ import { api, ApiError, readJson } from '@/src/server/security';
 import {
   assignPatientTrainingSplit,
   boxesToYoloTxt,
+  getRlStorageBackend,
   insertRlDetection,
-  isNeonRlConfigured,
   listRlDetections,
   type RlBoundingBox,
   type RlDetectionStatus,
@@ -96,13 +96,7 @@ export const POST = api(async (req, principal) => {
     }
   }
 
-  if (!isNeonRlConfigured()) {
-    throw new ApiError(
-      503,
-      'NEON_DATABASE_URL belum dikonfigurasi untuk menyimpan data Reinforcement Learning. Tambahkan NEON_DATABASE_URL (dan RL_WORKER_URL + RL_WORKER_API_TOKEN untuk R2) pada environment.'
-    );
-  }
-
+  const backend = getRlStorageBackend();
   const saved = await insertRlDetection({
     id: detectionId,
     userId: principal.uid,
@@ -131,22 +125,14 @@ export const POST = api(async (req, principal) => {
     image_r2_key: saved.image_r2_key,
     image_sha256: saved.image_sha256,
     storage: {
-      neon_db: 'STORED',
+      neon_db: backend === 'neon-postgres' ? 'STORED' : 'LOCAL_LEDGER_STORED',
       cloudflare_r2_worker: r2Status,
     },
   };
 });
 
 export const GET = api(async (req, principal) => {
-  if (!isNeonRlConfigured()) {
-    return {
-      success: true,
-      configured: false,
-      detections: [],
-      notice: 'NEON_DATABASE_URL belum dikonfigurasi.',
-    };
-  }
-
+  const backend = getRlStorageBackend();
   const statusParam = req.nextUrl.searchParams.get('status');
   const limitParam = Number(req.nextUrl.searchParams.get('limit') || '30');
   const validStatuses: RlDetectionStatus[] = ['pending_feedback', 'confirmed', 'corrected', 'rejected', 'exported'];
@@ -164,7 +150,8 @@ export const GET = api(async (req, principal) => {
 
   return {
     success: true,
-    configured: true,
+    configured: backend === 'neon-postgres',
+    backend,
     detections,
   };
 });

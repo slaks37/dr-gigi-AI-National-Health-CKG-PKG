@@ -10,18 +10,35 @@ const GEMINI_CANDIDATE_MODELS = ['gemini-2.5-flash', 'gemini-flash-latest', 'gem
 
 const TurnSchema = z.object({
   role: z.enum(['user', 'model', 'assistant']),
-  text: z.string().max(8000),
+  text: z.string().max(12_000),
   image: z.string().max(4_000_000).optional(),
+  isReport: z.boolean().optional(),
+  reportData: z.unknown().optional(),
 });
 
+const ImageUnionSchema = z.union([
+  z.string().max(4_000_000),
+  z.object({
+    data: z.string().max(4_000_000).optional(),
+    url: z.string().max(4_000_000).optional(),
+    mimeType: z.string().max(64).optional(),
+  }),
+]);
+
+// Supports both legacy `{ messages, currentMessage }` from app/consultation/page.tsx
+// and normalized `{ history, message, image }` callers.
 const ConsultationSchema = z.object({
   systemInstruction: z.string().max(16_000).optional(),
-  history: z.array(TurnSchema).max(20).optional().default([]),
-  message: z.string().trim().max(8000).optional().default(''),
-  image: z.union([
-    z.string().max(4_000_000),
-    z.object({ data: z.string().max(4_000_000).optional(), url: z.string().max(4_000_000).optional(), mimeType: z.string().max(64).optional() }),
-  ]).optional(),
+  history: z.array(TurnSchema).max(25).optional(),
+  messages: z.array(TurnSchema).max(25).optional(),
+  message: z.string().trim().max(8000).optional(),
+  image: ImageUnionSchema.nullable().optional(),
+  currentMessage: z
+    .object({
+      text: z.string().max(8000).optional().default(''),
+      image: ImageUnionSchema.nullable().optional(),
+    })
+    .optional(),
   preferredProvider: z.enum(['auto', 'agnes', 'gemini']).optional().default('auto'),
 });
 
@@ -30,12 +47,42 @@ function isGeminiConfigured(): boolean {
   return Boolean(key && key.length > 0 && key !== 'MY_GEMINI_API_KEY');
 }
 
-async function callGeminiConsultation(input: z.infer<typeof ConsultationSchema>): Promise<{ text: string; model: string; provider: 'gemini' }> {
+interface NormalizedConsultationInput {
+  systemInstruction?: string;
+  history: Array<{ role: 'user' | 'model' | 'assistant'; text: string; image?: string }>;
+  message: string;
+  image?: string | { data?: string; url?: string; mimeType?: string };
+  preferredProvider: 'auto' | 'agnes' | 'gemini';
+}
+
+function normalizeConsultationInput(raw: z.infer<typeof ConsultationSchema>): NormalizedConsultationInput {
+  const history = (raw.history ?? raw.messages ?? []).map((t) => ({
+    role: t.role,
+    text: t.text || '',
+    image: t.image,
+  }));
+  const message = (raw.message ?? raw.currentMessage?.text ?? '').trim();
+  const image = (raw.image ?? raw.currentMessage?.image ?? undefined) || undefined;
+  return {
+    systemInstruction: raw.systemInstruction,
+    history,
+    message,
+    image,
+    preferredProvider: raw.preferredProvider,
+  };
+}
+
+async function callGeminiConsultation(
+  input: NormalizedConsultationInput
+): Promise<{ text: string; model: string; provider: 'gemini' }> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') throw new Error('GEMINI_API_KEY belum dikonfigurasi.');
 
   const ai = new GoogleGenAI({ apiKey });
-  const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> }> = [];
+  const contents: Array<{
+    role: 'user' | 'model';
+    parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }>;
+  }> = [];
 
   for (const turn of input.history.slice(-12)) {
     const role = turn.role === 'user' ? 'user' : 'model';
@@ -45,7 +92,7 @@ async function callGeminiConsultation(input: z.infer<typeof ConsultationSchema>)
   }
 
   const latestParts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [];
-  if (input.message.trim()) latestParts.push({ text: input.message.trim() });
+  if (input.message) latestParts.push({ text: input.message });
   const rawImg = typeof input.image === 'string' ? input.image : input.image?.data || input.image?.url || '';
   if (rawImg) {
     const match = rawImg.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
@@ -88,11 +135,15 @@ export const POST = api(async (req) => {
 
   const rawBody = await readJson(req, 4_500_000);
   const parsed = ConsultationSchema.safeParse(rawBody);
-  if (!parsed.success || (!parsed.data.message.trim() && !parsed.data.image)) {
+  if (!parsed.success) {
+    throw new ApiError(400, 'Format permintaan konsultasi tidak valid.');
+  }
+
+  const input = normalizeConsultationInput(parsed.data);
+  if (!input.message && !input.image) {
     throw new ApiError(400, 'Pesan keluhan atau foto gigi wajib diisi.');
   }
 
-  const input = parsed.data;
   const order: Array<'agnes' | 'gemini'> =
     input.preferredProvider === 'gemini'
       ? ['gemini', 'agnes']
@@ -114,6 +165,7 @@ export const POST = api(async (req) => {
         });
         return {
           success: true,
+          text: res.text,
           result: res.text,
           provider: res.provider,
           model: res.model,
@@ -128,6 +180,7 @@ export const POST = api(async (req) => {
         const res = await callGeminiConsultation(input);
         return {
           success: true,
+          text: res.text,
           result: res.text,
           provider: res.provider,
           model: res.model,

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { api, ApiError } from '@/src/server/security';
-import { exportRlTrainingSamples, isNeonRlConfigured } from '@/src/server/neon-rl';
+import { exportRlTrainingSamples, getRlStorageBackend } from '@/src/server/neon-rl';
 import { isR2WorkerConfigured, uploadExportManifestToR2 } from '@/src/server/r2-worker-client';
 
 export const dynamic = 'force-dynamic';
@@ -9,9 +9,7 @@ export const GET = api(async (req, principal) => {
   if (principal.role !== 'admin' && principal.role !== 'doctor') {
     throw new ApiError(403, 'Hanya dokter gigi atau administrator yang dapat mengekspor dataset Reinforcement Learning.');
   }
-  if (!isNeonRlConfigured()) {
-    throw new ApiError(503, 'NEON_DATABASE_URL belum dikonfigurasi.');
-  }
+  const backend = getRlStorageBackend();
 
   const formatParam = req.nextUrl.searchParams.get('format') === 'yolo' ? 'yolo' : 'rlhf-jsonl';
   const minRewardParam = Number(req.nextUrl.searchParams.get('minReward') ?? '-1');
@@ -59,6 +57,7 @@ export const GET = api(async (req, principal) => {
 
   return {
     success: true,
+    backend,
     batch_id: exported.batchId,
     format: formatParam,
     stats: exported.stats,

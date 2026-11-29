@@ -1,5 +1,7 @@
 import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
 import { DENTAL_YOLO_CLASSES } from '@/src/lib/dental-ai/yolo-onnx';
 
@@ -56,6 +58,43 @@ export interface RlFeedbackRecord {
   created_at: string;
 }
 
+interface LocalRlLedger {
+  detections: RlDetectionRecord[];
+  feedback: RlFeedbackRecord[];
+  exports: Array<{
+    id: string;
+    batch_name: string;
+    format: string;
+    sample_count: number;
+    positive_count: number;
+    corrected_count: number;
+    r2_manifest_key: string | null;
+    created_by: string;
+    created_at: string;
+  }>;
+}
+
+const LOCAL_LEDGER_PATH = path.join(process.cwd(), 'private', 'rl-local-store.json');
+
+async function readLocalLedger(): Promise<LocalRlLedger> {
+  try {
+    const raw = await readFile(LOCAL_LEDGER_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<LocalRlLedger>;
+    return {
+      detections: Array.isArray(parsed.detections) ? parsed.detections : [],
+      feedback: Array.isArray(parsed.feedback) ? parsed.feedback : [],
+      exports: Array.isArray(parsed.exports) ? parsed.exports : [],
+    };
+  } catch {
+    return { detections: [], feedback: [], exports: [] };
+  }
+}
+
+async function writeLocalLedger(ledger: LocalRlLedger): Promise<void> {
+  await mkdir(path.dirname(LOCAL_LEDGER_PATH), { recursive: true });
+  await writeFile(LOCAL_LEDGER_PATH, JSON.stringify(ledger, null, 2), 'utf8');
+}
+
 export function getNeonDatabaseUrl(): string | null {
   const url = (process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || '').trim();
   if (!url || url.includes('YOUR_NEON_') || !/^postgres(ql)?:\/\//i.test(url)) {
@@ -66,6 +105,10 @@ export function getNeonDatabaseUrl(): string | null {
 
 export function isNeonRlConfigured(): boolean {
   return getNeonDatabaseUrl() !== null;
+}
+
+export function getRlStorageBackend(): 'neon-postgres' | 'local-ledger-fallback' {
+  return isNeonRlConfigured() ? 'neon-postgres' : 'local-ledger-fallback';
 }
 
 /**
@@ -80,10 +123,6 @@ export function assignPatientTrainingSplit(patientOrUserKey: string): TrainingSp
   return 'holdout';
 }
 
-/**
- * Computes scalar RL reward weight from human/dentist feedback.
- * Clinician-verified confirmations & box corrections carry higher weight for RLHF/YOLO retraining.
- */
 export function computeReinforcementReward(
   feedbackType: RlFeedbackType,
   reviewerRole: 'patient' | 'doctor' | 'admin'
@@ -127,7 +166,7 @@ function getSql() {
 }
 
 export async function ensureNeonRlSchema(): Promise<void> {
-  if (schemaInitialized) return;
+  if (!isNeonRlConfigured() || schemaInitialized) return;
   const sql = getSql();
   await sql`
     CREATE TABLE IF NOT EXISTS rl_detections (
@@ -210,11 +249,44 @@ export async function insertRlDetection(input: {
   symptomsSnapshot?: Record<string, unknown> | null;
   consentForRl: boolean;
 }): Promise<RlDetectionRecord> {
-  await ensureNeonRlSchema();
-  const sql = getSql();
   const id = input.id || `rld_${randomUUID().replace(/-/g, '')}`;
   const split = assignPatientTrainingSplit(input.patientId || input.userId);
 
+  if (!isNeonRlConfigured()) {
+    const now = new Date().toISOString();
+    const record: RlDetectionRecord = {
+      id,
+      user_id: input.userId,
+      patient_id: input.patientId ?? null,
+      screening_id: input.screeningId ?? null,
+      context: input.context ?? 'ADULT',
+      image_r2_key: input.imageR2Key ?? null,
+      image_sha256: input.imageSha256,
+      image_mime_type: input.imageMimeType ?? 'image/jpeg',
+      image_width: input.imageWidth ?? null,
+      image_height: input.imageHeight ?? null,
+      quality_metrics: input.qualityMetrics,
+      ai_provider: input.aiProvider,
+      model_id: input.modelId,
+      model_version: input.modelVersion,
+      raw_detections: input.rawDetections,
+      ai_summary: input.aiSummary ?? {},
+      symptoms_snapshot: input.symptomsSnapshot ?? null,
+      status: 'pending_feedback',
+      reward_score: null,
+      training_split: split,
+      consent_for_rl: input.consentForRl,
+      created_at: now,
+      updated_at: now,
+    };
+    const ledger = await readLocalLedger();
+    ledger.detections.unshift(record);
+    await writeLocalLedger(ledger);
+    return record;
+  }
+
+  await ensureNeonRlSchema();
+  const sql = getSql();
   const rows = await sql`
     INSERT INTO rl_detections (
       id, user_id, patient_id, screening_id, context,
@@ -241,9 +313,17 @@ export async function listRlDetections(params: {
   status?: RlDetectionStatus;
   limit?: number;
 }): Promise<RlDetectionRecord[]> {
+  const limit = Math.max(1, Math.min(100, params.limit ?? 30));
+
+  if (!isNeonRlConfigured()) {
+    const ledger = await readLocalLedger();
+    return ledger.detections
+      .filter((d) => (!params.userId || d.user_id === params.userId) && (!params.status || d.status === params.status))
+      .slice(0, limit);
+  }
+
   await ensureNeonRlSchema();
   const sql = getSql();
-  const limit = Math.max(1, Math.min(100, params.limit ?? 30));
 
   if (params.userId && params.status) {
     const rows = await sql`
@@ -281,6 +361,10 @@ export async function listRlDetections(params: {
 }
 
 export async function getRlDetectionById(id: string): Promise<RlDetectionRecord | null> {
+  if (!isNeonRlConfigured()) {
+    const ledger = await readLocalLedger();
+    return ledger.detections.find((d) => d.id === id) ?? null;
+  }
   await ensureNeonRlSchema();
   const sql = getSql();
   const rows = await sql`SELECT * FROM rl_detections WHERE id = ${id} LIMIT 1`;
@@ -297,11 +381,39 @@ export async function recordRlFeedback(input: {
   correctedNotes?: string | null;
   yoloLabelR2Key?: string | null;
 }): Promise<{ feedback: RlFeedbackRecord; status: RlDetectionStatus; reward: number }> {
-  await ensureNeonRlSchema();
-  const sql = getSql();
   const id = `rlf_${randomUUID().replace(/-/g, '')}`;
   const reward = computeReinforcementReward(input.feedbackType, input.reviewerRole);
   const nextStatus = statusFromFeedback(input.feedbackType);
+
+  if (!isNeonRlConfigured()) {
+    const now = new Date().toISOString();
+    const feedback: RlFeedbackRecord = {
+      id,
+      detection_id: input.detectionId,
+      reviewer_id: input.reviewerId,
+      reviewer_role: input.reviewerRole,
+      feedback_type: input.feedbackType,
+      reward,
+      corrected_boxes: input.correctedBoxes ?? null,
+      corrected_icd10: input.correctedIcd10 ?? null,
+      corrected_notes: input.correctedNotes ?? null,
+      yolo_label_r2_key: input.yoloLabelR2Key ?? null,
+      created_at: now,
+    };
+    const ledger = await readLocalLedger();
+    ledger.feedback.unshift(feedback);
+    const target = ledger.detections.find((d) => d.id === input.detectionId);
+    if (target) {
+      target.status = nextStatus;
+      target.reward_score = reward;
+      target.updated_at = now;
+    }
+    await writeLocalLedger(ledger);
+    return { feedback, status: nextStatus, reward };
+  }
+
+  await ensureNeonRlSchema();
+  const sql = getSql();
 
   const feedbackRows = await sql`
     INSERT INTO rl_feedback (
@@ -382,44 +494,70 @@ export async function exportRlTrainingSamples(params: {
   stats: { total: number; positive: number; corrected: number; bySplit: Record<TrainingSplit, number> };
   yoloDataYaml: string;
 }> {
-  await ensureNeonRlSchema();
-  const sql = getSql();
   const limit = Math.max(1, Math.min(2000, params.limit ?? 500));
+  const minReward = params.minReward ?? -1;
+  const batchId = `rlb_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-  const rows = await sql`
-    SELECT
-      d.*,
-      f.corrected_boxes,
-      f.corrected_icd10,
-      f.feedback_type,
-      f.reward AS latest_reward
-    FROM rl_detections d
-    LEFT JOIN LATERAL (
-      SELECT corrected_boxes, corrected_icd10, feedback_type, reward
-      FROM rl_feedback
-      WHERE detection_id = d.id
-      ORDER BY created_at DESC
-      LIMIT 1
-    ) f ON TRUE
-    WHERE d.consent_for_rl = TRUE
-      AND d.status IN ('confirmed', 'corrected', 'rejected')
-      AND COALESCE(d.reward_score, 0) >= ${params.minReward ?? -1}
-    ORDER BY d.updated_at DESC
-    LIMIT ${limit}
-  `;
+  let rawRows: Array<Record<string, unknown>> = [];
+
+  if (!isNeonRlConfigured()) {
+    const ledger = await readLocalLedger();
+    rawRows = ledger.detections
+      .filter(
+        (d) =>
+          d.consent_for_rl &&
+          ['confirmed', 'corrected', 'rejected'].includes(d.status) &&
+          (d.reward_score ?? 0) >= minReward
+      )
+      .slice(0, limit)
+      .map((d) => {
+        const latestFb = ledger.feedback.find((f) => f.detection_id === d.id);
+        return {
+          ...d,
+          corrected_boxes: latestFb?.corrected_boxes ?? null,
+          corrected_icd10: latestFb?.corrected_icd10 ?? null,
+          latest_reward: latestFb?.reward ?? d.reward_score,
+        };
+      });
+  } else {
+    await ensureNeonRlSchema();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT
+        d.*,
+        f.corrected_boxes,
+        f.corrected_icd10,
+        f.feedback_type,
+        f.reward AS latest_reward
+      FROM rl_detections d
+      LEFT JOIN LATERAL (
+        SELECT corrected_boxes, corrected_icd10, feedback_type, reward
+        FROM rl_feedback
+        WHERE detection_id = d.id
+        ORDER BY created_at DESC
+        LIMIT 1
+      ) f ON TRUE
+      WHERE d.consent_for_rl = TRUE
+        AND d.status IN ('confirmed', 'corrected', 'rejected')
+        AND COALESCE(d.reward_score, 0) >= ${minReward}
+      ORDER BY d.updated_at DESC
+      LIMIT ${limit}
+    `;
+    rawRows = rows as Array<Record<string, unknown>>;
+  }
 
   const bySplit: Record<TrainingSplit, number> = { train: 0, val: 0, holdout: 0 };
   let positive = 0;
   let corrected = 0;
 
-  const samples: RlExportSample[] = rows.map((row) => {
-    const r = row as Record<string, unknown>;
+  const samples: RlExportSample[] = rawRows.map((r) => {
     const predicted = Array.isArray(r.raw_detections) ? (r.raw_detections as RlBoundingBox[]) : [];
-    const gt = Array.isArray(r.corrected_boxes) && r.corrected_boxes.length > 0
-      ? (r.corrected_boxes as RlBoundingBox[])
-      : r.status === 'rejected'
-        ? []
-        : predicted;
+    const gt =
+      Array.isArray(r.corrected_boxes) && r.corrected_boxes.length > 0
+        ? (r.corrected_boxes as RlBoundingBox[])
+        : r.status === 'rejected'
+          ? []
+          : predicted;
     const reward = Number(r.reward_score ?? r.latest_reward ?? 0);
     const split = (['train', 'val', 'holdout'].includes(String(r.training_split))
       ? String(r.training_split)
@@ -446,15 +584,31 @@ export async function exportRlTrainingSamples(params: {
     };
   });
 
-  const batchId = `rlb_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
-  await sql`
-    INSERT INTO rl_training_exports (
-      id, batch_name, format, sample_count, positive_count, corrected_count, r2_manifest_key, created_by
-    ) VALUES (
-      ${batchId}, ${`batch-${new Date().toISOString().slice(0, 10)}`}, ${params.format},
-      ${samples.length}, ${positive}, ${corrected}, ${params.r2ManifestKey ?? null}, ${params.createdBy}
-    )
-  `;
+  if (!isNeonRlConfigured()) {
+    const ledger = await readLocalLedger();
+    ledger.exports.unshift({
+      id: batchId,
+      batch_name: `batch-${new Date().toISOString().slice(0, 10)}`,
+      format: params.format,
+      sample_count: samples.length,
+      positive_count: positive,
+      corrected_count: corrected,
+      r2_manifest_key: params.r2ManifestKey ?? null,
+      created_by: params.createdBy,
+      created_at: new Date().toISOString(),
+    });
+    await writeLocalLedger(ledger);
+  } else {
+    const sql = getSql();
+    await sql`
+      INSERT INTO rl_training_exports (
+        id, batch_name, format, sample_count, positive_count, corrected_count, r2_manifest_key, created_by
+      ) VALUES (
+        ${batchId}, ${`batch-${new Date().toISOString().slice(0, 10)}`}, ${params.format},
+        ${samples.length}, ${positive}, ${corrected}, ${params.r2ManifestKey ?? null}, ${params.createdBy}
+      )
+    `;
+  }
 
   return {
     batchId,
@@ -467,9 +621,25 @@ export async function exportRlTrainingSamples(params: {
 export async function getNeonRlSummary(): Promise<{
   configured: boolean;
   connected: boolean;
+  backend: 'neon-postgres' | 'local-ledger-fallback';
   counts?: { total: number; pending: number; confirmed: number; corrected: number; rejected: number };
 }> {
-  if (!isNeonRlConfigured()) return { configured: false, connected: false };
+  if (!isNeonRlConfigured()) {
+    const ledger = await readLocalLedger();
+    const d = ledger.detections;
+    return {
+      configured: false,
+      connected: true,
+      backend: 'local-ledger-fallback',
+      counts: {
+        total: d.length,
+        pending: d.filter((x) => x.status === 'pending_feedback').length,
+        confirmed: d.filter((x) => x.status === 'confirmed').length,
+        corrected: d.filter((x) => x.status === 'corrected').length,
+        rejected: d.filter((x) => x.status === 'rejected').length,
+      },
+    };
+  }
   try {
     await ensureNeonRlSchema();
     const sql = getSql();
@@ -486,6 +656,7 @@ export async function getNeonRlSummary(): Promise<{
     return {
       configured: true,
       connected: true,
+      backend: 'neon-postgres',
       counts: {
         total: r?.total ?? 0,
         pending: r?.pending ?? 0,
@@ -495,6 +666,6 @@ export async function getNeonRlSummary(): Promise<{
       },
     };
   } catch {
-    return { configured: true, connected: false };
+    return { configured: true, connected: false, backend: 'neon-postgres' };
   }
 }

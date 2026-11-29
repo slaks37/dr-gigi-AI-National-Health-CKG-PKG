@@ -66,6 +66,7 @@ export interface LocalYoloRunResult {
   imageWidth: number;
   imageHeight: number;
   detections: DentalYoloDetection[];
+  classMaxScores?: number[];
   yoloLabelTxt: string;
   notice: string;
 }
@@ -346,12 +347,14 @@ interface CachedSession {
 
 let activeSession: CachedSession | null = null;
 
-export function getDefaultYoloModelUrl(): string | null {
+export const BUNDLED_RL_YOLO_URL = '/dental-rl-models/dental-yolo-tiny-rl.onnx.bin';
+
+export function getDefaultYoloModelUrl(): string {
   const direct = process.env.NEXT_PUBLIC_YOLO_MODEL_URL?.trim();
   if (direct) return direct;
   const workerBase = process.env.NEXT_PUBLIC_RL_WORKER_URL?.trim();
   if (workerBase) return `${workerBase.replace(/\/+$/, '')}/v1/models/dental-yolo.onnx`;
-  return null;
+  return BUNDLED_RL_YOLO_URL;
 }
 
 async function fetchModelBytes(
@@ -540,7 +543,9 @@ export async function runLocalYoloDentalDetection(
   } = {}
 ): Promise<LocalYoloRunResult> {
   const start = performance.now();
-  const inputSize = options.inputSize ?? 640;
+  const targetUrl = options.modelFile ? null : (options.modelUrl ?? getDefaultYoloModelUrl());
+  const defaultDim = targetUrl?.includes('dental-yolo-tiny-rl') ? 256 : 640;
+  const inputSize = options.inputSize ?? defaultDim;
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const isFile = typeof source !== 'string';
@@ -586,22 +591,42 @@ export async function runLocalYoloDentalDetection(
     const dims = firstOutput.dims as readonly number[];
 
     const detections = decodeYoloTensor(rawData, dims, meta, {
-      confidenceThreshold: options.confidenceThreshold ?? 0.25,
+      confidenceThreshold: options.confidenceThreshold ?? 0.35,
       iouThreshold: options.iouThreshold ?? 0.45,
     });
 
+    const classMaxScores = new Array<number>(DENTAL_YOLO_CLASSES.length).fill(0);
+    if (dims.length === 3 && dims[1] === 4 + DENTAL_YOLO_CLASSES.length) {
+      const anchors = dims[2];
+      for (let c = 0; c < DENTAL_YOLO_CLASSES.length; c++) {
+        let m = 0;
+        for (let a = 0; a < anchors; a++) {
+          const v = rawData[(4 + c) * anchors + a];
+          if (v > m) m = v;
+        }
+        classMaxScores[c] = Number(m.toFixed(4));
+      }
+    } else {
+      for (const d of detections) {
+        if (d.classId >= 0 && d.classId < classMaxScores.length) {
+          classMaxScores[d.classId] = Math.max(classMaxScores[d.classId], d.confidence);
+        }
+      }
+    }
+
     return {
       engine: cached.engine,
-      modelId: loadedModel.modelId,
-      modelVersion: 'onnx-yolo-web-v1',
+      modelId: loadedModel.modelId.replace(/\.onnx(\.bin)?$/i, ''),
+      modelVersion: 'rl-ppo-onnx-v1',
       modelSource: loadedModel.source,
       inputSize,
       inferenceMs: Math.round(performance.now() - start),
       imageWidth: origWidth,
       imageHeight: origHeight,
       detections,
+      classMaxScores,
       yoloLabelTxt: toYoloTxtLines(detections),
-      notice: `Deteksi dijalankan 100% lokal di perangkat via ONNX Runtime Web (${cached.engine === 'onnx-webgpu' ? 'WebGPU' : 'WASM'}) — biaya Rp0.`,
+      notice: `Deteksi neural network terlatih RL dijalankan 100% lokal via ONNX Runtime Web (${cached.engine === 'onnx-webgpu' ? 'WebGPU' : 'WASM'}) — biaya Rp0.`,
     };
   }
 

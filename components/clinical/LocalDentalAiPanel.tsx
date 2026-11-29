@@ -24,6 +24,7 @@ import {
   runLocalYoloDentalDetection,
   type LocalYoloRunResult,
 } from '@/src/lib/dental-ai/yolo-onnx';
+import { runOnDeviceRlEnsemble, type RlEnsembleSummary } from '@/src/lib/dental-ai/rl-ensemble';
 
 export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PEDIATRIC' }) {
   const { user } = useAuth();
@@ -37,6 +38,7 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
   const [error, setError] = useState<string | null>(null);
   const [quality, setQuality] = useState<DentalQualityMetrics | null>(null);
   const [yoloResult, setYoloResult] = useState<LocalYoloRunResult | null>(null);
+  const [rlEnsemble, setRlEnsemble] = useState<RlEnsembleSummary | null>(null);
   const [agnesSummary, setAgnesSummary] = useState<string | null>(null);
   const [agnesLoading, setAgnesLoading] = useState(false);
 
@@ -70,6 +72,7 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
     setPhotoUrl(URL.createObjectURL(file));
     setQuality(null);
     setYoloResult(null);
+    setRlEnsemble(null);
     setAgnesSummary(null);
     setRlSaved(null);
     setRlSaveNote(null);
@@ -90,12 +93,37 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
       const q = await analyzeDentalPhotoQuality(photoFile, { preferOpenCv: true });
       setQuality(q);
 
-      setBusyStep('2/3 Menjalankan deteksi YOLO lokal via ONNX Runtime Web (Rp0)...');
+      setBusyStep('2/3 Menjalankan 4 Model ONNX Terlatih (YOLO + Classifier-7c + QualityGate + PPO RL Policy)...');
       const yolo = await runLocalYoloDentalDetection(photoFile, {
         modelFile,
         modelUrl: defaultR2ModelUrl,
       });
       setYoloResult(yolo);
+
+      // Run multi-model ONNX + PPO RL Policy Agent in browser
+      const imgEl = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const u = URL.createObjectURL(photoFile);
+        const im = new Image();
+        im.onload = () => {
+          URL.revokeObjectURL(u);
+          resolve(im);
+        };
+        im.onerror = () => {
+          URL.revokeObjectURL(u);
+          reject(new Error('Image decode failed'));
+        };
+        im.src = u;
+      }).catch(() => null);
+
+      const ensemble = imgEl
+        ? await runOnDeviceRlEnsemble({
+            imageElement: imgEl,
+            quality: q,
+            yoloClassMaxScores: yolo.classMaxScores ?? new Array<number>(10).fill(0),
+            symptomUrgent: /nyeri|bengkak|darah|nanah|berdenyut/i.test(symptomsNote),
+          })
+        : null;
+      setRlEnsemble(ensemble);
 
       if (consentForRl && user) {
         setBusyStep('3/3 Menyimpan hasil deteksi ke Neon DB + Cloudflare R2 untuk Reinforcement Learning...');
@@ -126,6 +154,9 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
                 notice: yolo.notice,
                 detectionCount: yolo.detections.length,
                 qualityPassed: q.passed,
+                rlPolicyDecision: ensemble?.rlActionCode ?? null,
+                rlExpectedReward: ensemble?.rlExpectedReward ?? null,
+                classifierTopClass: ensemble?.classifierTopClass ?? null,
               },
               symptomsSnapshot: symptomsNote.trim() ? { freeText: symptomsNote.trim() } : null,
               consentForRl: true,
@@ -427,6 +458,17 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
                       </li>
                     ))}
                   </ul>
+                )}
+                {rlEnsemble && (
+                  <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 text-xs space-y-1">
+                    <div className="font-semibold text-indigo-900">
+                      Keputusan Agen RL (PPO Actor-Critic): {rlEnsemble.rlActionLabel} ({Math.round(rlEnsemble.rlActionConfidence * 100)}%)
+                    </div>
+                    <div className="text-slate-700">
+                      OralClassifier-7c-RL: <strong>{rlEnsemble.classifierTopClass}</strong> ({Math.round(rlEnsemble.classifierConfidence * 100)}%) · Expected Clinician Reward V(s):{' '}
+                      <strong>{rlEnsemble.rlExpectedReward >= 0 ? '+' : ''}{rlEnsemble.rlExpectedReward}</strong>
+                    </div>
+                  </div>
                 )}
               </div>
             )}
