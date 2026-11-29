@@ -1,0 +1,17 @@
+name = "dr-gigi-rl-storage-worker"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Cloudflare R2 Free Tier: 10 GB storage, 1M Class A ops, 10M Class B ops, Rp0 egress
+[[r2_buckets]]
+binding = "DENTAL_RL_BUCKET"
+bucket_name = "dr-gigi-dental-rl"
+preview_bucket_name = "dr-gigi-dental-rl-preview"
+
+[vars]
+ALLOWED_ORIGIN = "*"
+
+# Configure secrets with `wrangler secret put`:
+# - WORKER_API_TOKEN (min 32 random chars, shared with Next.js RL_WORKER_API_TOKEN)
+# - NEON_DATABASE_URL (optional if Worker writes directly to Neon)

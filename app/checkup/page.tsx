@@ -1,5 +1,6 @@
 'use client';
 import ScreeningWorkflow from '../../components/clinical/ScreeningWorkflow';
+import LocalDentalAiPanel from '../../components/clinical/LocalDentalAiPanel';
 import { boxStyle, screeningState } from '../../src/server/analysis-state';
 
 import { useState, useRef, useEffect } from 'react';
@@ -590,6 +591,7 @@ IMPORTANT: Output all text, explanations, and markdown reports in ${language ===
       </header>
 
       <main className="max-w-3xl mx-auto px-4 py-8">
+        <LocalDentalAiPanel context="ADULT" />
         <ScreeningWorkflow context="ADULT" />
         <details className="rounded-xl border bg-white p-4"><summary className="font-semibold cursor-pointer">Alat foto dan edukasi tambahan — analisis AI belum tersedia</summary>
         {/* Patient Data & NLP Symptoms Section */}

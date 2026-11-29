@@ -80,7 +80,7 @@ export function decode(boxes, logits, threshold = 0.25) {
   });
 }
 
-export default {
+const neonVisionWorker = {
   async fetch(request) {
     // Authenticate before body parsing, model downloads, initialization or inference.
     if (!authorized(request)) return response({ success: false, error: 'Unauthorized' }, 401);
@@ -111,3 +111,5 @@ export default {
     } finally { busy = false; }
   }
 };
+
+export default neonVisionWorker;
