@@ -1,0 +1,14 @@
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+*.onnx
+*.ort
+*.pt
+private/
+evidence/local/
+.kotlin/
+**/assets/generated/
