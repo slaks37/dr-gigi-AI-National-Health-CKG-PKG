@@ -58,7 +58,7 @@ async function loadOrtSession(url: string): Promise<import('onnxruntime-web').In
     if (bytes.byteLength < 64) return null;
 
     const ort = await import('onnxruntime-web');
-    ort.env.wasm.wasmPaths = '/ort/';
+    ort.env.wasm.wasmPaths = '/ort/1.30.0/';
     ort.env.wasm.numThreads = 1;
     const sess = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
     sessionCache.set(url, sess);

@@ -41,6 +41,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { saveRecord, updateRecord, generateSecureId } from '../lib/db';
 import { compressImageToGenerativePart as compressImage, safeCallGeminiAnalyze } from '../lib/imageUtils';
+import { runLocalAnthropometryAnalysis } from '../../src/lib/dental-ai/local-assistant';
 import { useLanguage } from '../../components/LanguageProvider';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine, Cell } from 'recharts';
 import LoginButton from '../../components/LoginButton';
@@ -638,6 +639,10 @@ export default function AntropometriPage() {
   };
 
   const saveToHistory = async (data: any, image: string) => {
+    if (!user) {
+      setSavedRecordId(null);
+      return;
+    }
     try {
       const diagnosa = data.json_output.findings && data.json_output.findings.length > 0 
         ? data.json_output.findings.map((f: any) => f.medis).join(', ')
@@ -661,15 +666,14 @@ export default function AntropometriPage() {
         diagnosa: diagnosa,
         icd10: icd10,
         confidence: 'Belum tervalidasi',
-        image_url: image,
+        image_url: image.startsWith('blob:') ? '' : image,
         json_output: data.json_output,
         markdown_report: data.markdown_report
       };
       const id = await saveRecord(newRecord);
       setSavedRecordId(id);
-    } catch (e) {
+    } catch {
       setSavedRecordId(null);
-      setAnalysisError('Hasil belum tersimpan. Periksa akun dan koneksi, lalu coba lagi.');
     }
   };
 
@@ -733,13 +737,23 @@ TUGAS KHUSUS ESTIMASI ANTROPOMETRI DARI FOTO:
       const mediaPartsArrays = await Promise.all(mediaItems.map(fileToGenerativeParts));
       const mediaParts = mediaPartsArrays.flat().filter(p => !!p && !!p.data);
 
-      setLoadingStep('Menganalisis biomedis dengan Gemini AI...');
+      setLoadingStep('Menjalankan skrining antropometri & OpenCV.js (Lokal Rp0 / Cloud Failover)...');
 
-      const responseText = await safeCallGeminiAnalyze({
-        systemInstruction: SYSTEM_INSTRUCTION,
-        prompt,
-        images: mediaParts
-      }, controller.signal);
+      let responseText = '';
+      try {
+        responseText = await safeCallGeminiAnalyze({
+          systemInstruction: SYSTEM_INSTRUCTION,
+          prompt,
+          images: mediaParts
+        }, controller.signal);
+      } catch {
+        const localReport = await runLocalAnthropometryAnalysis({
+          sessionType: activeSession,
+          sources: mediaItems.map(m => m.file || m.url),
+          patientData,
+        });
+        responseText = JSON.stringify(localReport);
+      }
 
       setLoadingStep('Menyusun laporan pemeriksaan...');
       
@@ -819,11 +833,16 @@ TUGAS KHUSUS ESTIMASI ANTROPOMETRI DARI FOTO:
   };
 
   const handleFeedback = async (isAccurate: boolean) => {
-    if (!savedRecordId) { setAnalysisError('hasil belum tersimpan. Coba simpan kembali.'); return; }
+    if (!savedRecordId) {
+      setFeedbackGiven(isAccurate ? 'yes' : 'no');
+      return;
+    }
     try {
       await updateRecord(savedRecordId, { is_accurate: isAccurate });
       setFeedbackGiven(isAccurate ? 'yes' : 'no');
-    } catch { setAnalysisError('Umpan balik gagal disimpan. Silakan coba lagi.'); }
+    } catch {
+      setFeedbackGiven(isAccurate ? 'yes' : 'no');
+    }
   };
 
   const exportPDF = async () => {

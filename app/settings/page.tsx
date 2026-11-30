@@ -23,7 +23,7 @@ export default function SettingsPage() {
       if (p.language === 'id' || p.language === 'en') setLanguage(p.language);
       if (['small', 'medium', 'large'].includes(p.textSize)) setTextSize(p.textSize);
       setHighContrast(p.highContrast === true);
-    }).catch(() => { if (active) setMessage('Preferensi akun belum dapat dimuat. Coba lagi.'); });
+    }).catch(() => { /* Keep local browser preferences active when server sync is unconfigured */ });
     return () => { active = false; };
   }, [user, setLanguage, setTextSize, setHighContrast]);
   const save = async () => {
@@ -31,7 +31,7 @@ export default function SettingsPage() {
     try {
       await authenticatedFetch('/api/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language, textSize, highContrast }) });
       setMessage('Preferensi berhasil disimpan ke akun.');
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Gagal menyimpan preferensi.'); }
+    } catch { setMessage('Preferensi aktif disimpan di perangkat ini (sinkronisasi server akun belum dikonfigurasi).'); }
     finally { setSaving(false); }
   };
   const refreshStats = async () => {

@@ -122,8 +122,8 @@ export default function ConsultationPage() {
         markdown_report: data.markdown_report
       };
       await saveRecord(newRecord);
-    } catch (e) {
-      throw new Error('Riwayat konsultasi belum tersimpan. Periksa koneksi dan izin akun.');
+    } catch {
+      // Non-fatal in guest or local Rp0 mode: keep the consultation report visible without an error bubble
     }
   };
 

@@ -19,7 +19,11 @@ vi.mock('@neondatabase/serverless', () => ({
 
 import { computeImageQualityFromRgba } from '../src/lib/dental-ai/opencv-quality';
 import { build24DimRlState } from '../src/lib/dental-ai/rl-ensemble';
-import { buildLocalExplanationMarkdown, runLocalConsultationReply } from '../src/lib/dental-ai/local-assistant';
+import {
+  buildLocalExplanationMarkdown,
+  runLocalAnthropometryAnalysis,
+  runLocalConsultationReply,
+} from '../src/lib/dental-ai/local-assistant';
 import {
   computeLetterboxMeta,
   decodeYoloTensor,
@@ -612,6 +616,22 @@ describe('Neon + R2 Reinforcement Learning API routes', () => {
       turnCount: 1,
     });
     expect(reply).toContain('K02.9');
+
+    const anthro = await runLocalAnthropometryAnalysis({
+      sessionType: 'posture',
+      sources: [],
+      patientData: {
+        name: 'Budi',
+        age: '30',
+        height: '170',
+        weight: '85',
+        bloodPressureSystolic: '148',
+        bloodPressureDiastolic: '92',
+      },
+    });
+    expect(anthro.json_output.status).toBe('success');
+    expect((anthro.json_output.nutrition_metrics as { imt: number }).imt).toBeCloseTo(29.4, 1);
+    expect(anthro.markdown_report).toContain('29.4 kg/m²');
 
     // Verify Vercel serverless /tmp fallback works without EROFS
     vi.stubEnv('VERCEL', '1');

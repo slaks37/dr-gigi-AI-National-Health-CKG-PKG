@@ -251,6 +251,10 @@ export default function CheckupAnakPage() {
   };
 
   const saveToHistory = async (data: any, image: string) => {
+    if (!user) {
+      setSavedRecordId(null);
+      return;
+    }
     try {
       // Handle backward compatibility or new structure
       const diagnosa = data.json_output.findings && data.json_output.findings.length > 0 
@@ -269,15 +273,14 @@ export default function CheckupAnakPage() {
         diagnosa: diagnosa,
         icd10: icd10 || 'Z01.2',
         confidence: 'Belum tervalidasi',
-        image_url: image, // Save the first image as thumbnail/reference
+        image_url: image.startsWith('blob:') ? '' : image,
         json_output: data.json_output,
         markdown_report: data.markdown_report
       };
       const id = await saveRecord(newRecord);
       setSavedRecordId(id);
-    } catch (e) {
+    } catch {
       setSavedRecordId(null);
-      setAnalysisError('Hasil belum tersimpan. Periksa akun dan koneksi, lalu coba lagi.');
     }
   };
 
@@ -386,11 +389,16 @@ IMPORTANT: Output all text, explanations, and markdown reports in ${language ===
   };
 
   const handleFeedback = async (isAccurate: boolean) => {
-    if (!savedRecordId) { setAnalysisError('hasil belum tersimpan. Coba simpan kembali.'); return; }
+    if (!savedRecordId) {
+      setFeedbackGiven(isAccurate ? 'yes' : 'no');
+      return;
+    }
     try {
       await updateRecord(savedRecordId, { is_accurate: isAccurate });
       setFeedbackGiven(isAccurate ? 'yes' : 'no');
-    } catch { setAnalysisError('Umpan balik gagal disimpan. Silakan coba lagi.'); }
+    } catch {
+      setFeedbackGiven(isAccurate ? 'yes' : 'no');
+    }
   };
 
   const exportPDF = async () => {

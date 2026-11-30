@@ -291,3 +291,178 @@ export async function runLocalConsultationReply(params: {
 
   return 'Terima kasih atas informasinya. Agar asisten triase lokal **dr Gigi AI (Mode Rp0 Tanpa API Key)** dapat mengerucutkan dugaan awal:\n\n1. Di bagian gigi mana keluhan dirasakan (rahang atas/bawah, gigi depan/geraham)?\n2. Apakah disertai rasa ngilu dingin, nyeri berdenyut spontan, gusi berdarah, atau bengkak?\n3. Anda juga dapat menekan ikon kamera/unggah untuk mengirim **foto gigi** yang akan dipindai langsung di perangkat Anda menggunakan **OpenCV.js + ONNX YOLO-RL**.';
 }
+
+/**
+ * Zero-API-key (Rp0) local Anthropometry & Vital-Sign Screening fallback for `/antropometri`.
+ * Computes real BMI & nutritional status from measured inputs, evaluates media sharpness/lighting
+ * via OpenCV.js/Canvas, checks vital-sign red flags, and never fabricates unmeasured height/weight.
+ */
+export async function runLocalAnthropometryAnalysis(params: {
+  sessionType: 'posture' | 'face_rppg' | 'dual';
+  sources: Array<File | string>;
+  patientData: {
+    name?: string;
+    age?: string;
+    height?: string;
+    weight?: string;
+    headCircumference?: string;
+    armCircumference?: string;
+    earHealth?: string;
+    earNotes?: string;
+    eyeHealth?: string;
+    eyeNotes?: string;
+    dentalHealth?: string;
+    dentalNotes?: string;
+    colorBlindness?: string;
+    bloodPressureSystolic?: string;
+    bloodPressureDiastolic?: string;
+    pulseRate?: string;
+    bodyTemperature?: string;
+  };
+}): Promise<{
+  json_output: Record<string, unknown>;
+  markdown_report: string;
+}> {
+  const firstSource = params.sources[0];
+  let quality: DentalQualityMetrics | null = null;
+  if (firstSource) {
+    try {
+      quality = await analyzeDentalPhotoQuality(firstSource);
+    } catch {
+      quality = null;
+    }
+  }
+
+  const p = params.patientData;
+  const heightCm = Number.parseFloat(p.height || '');
+  const weightKg = Number.parseFloat(p.weight || '');
+  const hasMeasuredBmi = Number.isFinite(heightCm) && heightCm > 30 && Number.isFinite(weightKg) && weightKg > 1;
+  const bmi = hasMeasuredBmi ? Number((weightKg / Math.pow(heightCm / 100, 2)).toFixed(1)) : null;
+
+  let nutritionalStatus = 'Perlu Pengukuran Alat Ukur Fisik (TB & BB)';
+  if (bmi !== null) {
+    if (bmi < 18.5) nutritionalStatus = 'Berat Badan Kurang (Underweight)';
+    else if (bmi < 25.0) nutritionalStatus = 'Gizi Baik / Normal';
+    else if (bmi < 30.0) nutritionalStatus = 'Berat Badan Lebih (Overweight)';
+    else nutritionalStatus = 'Obesitas';
+  }
+
+  const sys = Number.parseFloat(p.bloodPressureSystolic || '');
+  const dia = Number.parseFloat(p.bloodPressureDiastolic || '');
+  const pulse = Number.parseFloat(p.pulseRate || '');
+  const temp = Number.parseFloat(p.bodyTemperature || '');
+
+  const isEmergency =
+    (Number.isFinite(sys) && sys >= 180) ||
+    (Number.isFinite(dia) && dia >= 120) ||
+    (Number.isFinite(temp) && temp >= 39.5) ||
+    (Number.isFinite(pulse) && (pulse >= 130 || pulse <= 42));
+
+  const needsAction =
+    isEmergency ||
+    (bmi !== null && (bmi < 18.5 || bmi >= 25)) ||
+    (Number.isFinite(sys) && sys >= 140) ||
+    (Number.isFinite(dia) && dia >= 90) ||
+    p.earHealth === 'Ada Kelainan' ||
+    p.eyeHealth === 'Ada Kelainan' ||
+    p.dentalHealth === 'Ada Kelainan';
+
+  const urgencyLevel = isEmergency ? 'DARURAT' : needsAction ? 'PERLU_TINDAKAN' : 'NORMAL';
+  const qualitySharp = quality ? quality.sharpnessScore >= 35 && quality.brightnessMean >= 45 : true;
+
+  const findings: Array<Record<string, unknown>> = [];
+  if (bmi !== null && (bmi < 18.5 || bmi >= 25)) {
+    findings.push({
+      medis: `Skrining Indeks Massa Tubuh: ${nutritionalStatus} (IMT ${bmi} kg/m²)`,
+      icd10: bmi < 18.5 ? 'R63.6' : bmi >= 30 ? 'E66.9' : 'E66.3',
+      confidence_score: 'Pengukuran Terinput',
+    });
+  }
+  if (Number.isFinite(sys) && Number.isFinite(dia) && (sys >= 140 || dia >= 90)) {
+    findings.push({
+      medis: `Tekanan Darah Meningkat (${sys}/${dia} mmHg — Perlu Konfirmasi Nakes)`,
+      icd10: 'R03.0',
+      confidence_score: 'Pengukuran Terinput',
+    });
+  }
+  if (p.dentalHealth === 'Ada Kelainan') {
+    findings.push({
+      medis: `Catatan Gigi & Mulut: ${p.dentalNotes || 'Perlu pemeriksaan dokter gigi'}`,
+      icd10: 'K02.9',
+      confidence_score: 'Belum tervalidasi',
+    });
+  }
+
+  const markdownReport = [
+    `### 👤 Data Pasien & Parameter Klinis (Mode Skrining Lokal Rp0)`,
+    `- **Nama:** ${p.name?.trim() || 'Pasien'}`,
+    `- **Umur:** ${p.age ? `${p.age} Tahun` : 'Tidak diisi'}`,
+    `- **Antropometri Terukur:** ${hasMeasuredBmi ? `TB ${heightCm} cm, BB ${weightKg} kg (IMT **${bmi} kg/m²** — ${nutritionalStatus})` : 'TB/BB belum diinput dari alat ukur fisik (stadiometer & timbangan terkalibrasi)'}`,
+    `- **Tanda Vital:** TD ${Number.isFinite(sys) && Number.isFinite(dia) ? `${sys}/${dia} mmHg` : 'Tidak diisi'}, Nadi ${Number.isFinite(pulse) ? `${pulse} bpm` : 'Tidak diisi'}, Suhu ${Number.isFinite(temp) ? `${temp} °C` : 'Tidak diisi'}`,
+    ``,
+    `### 🔍 Evaluasi Kualitas Media (OpenCV.js Lokal)`,
+    quality
+      ? `- **Kualitas Citra:** Skor **${quality.overallScore}/100** (Ketajaman ${quality.sharpnessScore.toFixed(1)}, Pencahayaan ${quality.brightnessMean.toFixed(0)}/255 — ${qualitySharp ? 'Memadai untuk dokumentasi skrining' : 'Disarankan pencahayaan lebih terang & kamera stabil'})`
+      : `- **Media:** Berkas diterima untuk dokumentasi lokal.`,
+    `- **Catatan Akurasi Klinis:** Sesuai standar keselamatan medis, estimasi tinggi/berat badan atau tanda vital tidak dikarang dari foto tunggal; gunakan hasil alat ukur fisik terstandar.`,
+    ``,
+    `### 🩺 Ringkasan Pemeriksaan Fisik`,
+    `- **Mata:** ${p.eyeHealth || 'Normal'} ${p.eyeNotes ? `(${p.eyeNotes})` : ''}`,
+    `- **Telinga:** ${p.earHealth || 'Normal'} ${p.earNotes ? `(${p.earNotes})` : ''}`,
+    `- **Gigi & Mulut:** ${p.dentalHealth || 'Normal'} ${p.dentalNotes ? `(${p.dentalNotes})` : ''}`,
+    `- **Buta Warna:** ${p.colorBlindness || 'Normal'}`,
+    ``,
+    `### 💡 Rekomendasi Tindak Lanjut`,
+    isEmergency
+      ? `- ⚠️ **DARURAT:** Parameter tanda vital berada pada rentang bahaya. Segera lakukan evaluasi langsung di fasilitas kesehatan / IGD.`
+      : needsAction
+        ? `- Jadwalkan konsultasi tenaga medis / Puskesmas / klinik terdekat untuk evaluasi parameter yang memerlukan perhatian.`
+        : `- Pertahankan pola gizi seimbang, aktivitas fisik rutin minimal 150 menit/minggu, dan pemeriksaan berkala CKG/PKG.`,
+    ``,
+    `---`,
+    `*Disclaimer: Hasil ini merupakan skrining awal berbasis kalkulasi antropometri lokal & pemeriksaan kualitas citra OpenCV.js (Rp0 tanpa API berbayar), bukan diagnosis medis definitif.*`,
+  ].join('\n');
+
+  return {
+    json_output: {
+      status: 'success',
+      analysis_state: 'REVIEW_REQUIRED',
+      patient_id: `mcu_${Date.now()}`,
+      patient_name: p.name?.trim() || 'Pasien',
+      patient_age: p.age || '-',
+      timestamp: new Date().toISOString(),
+      analysis_type: 'LOCAL_ANTHROPOMETRY_SCREENING_RP0',
+      media_match_status: qualitySharp ? 'MATCH' : 'LOW_QUALITY',
+      detected_media_type: params.sessionType === 'posture' ? 'FULL_BODY' : params.sessionType === 'face_rppg' ? 'FACE_ONLY' : 'DUAL',
+      nutrition_metrics: {
+        height_cm: hasMeasuredBmi ? heightCm : null,
+        weight_kg: hasMeasuredBmi ? weightKg : null,
+        imt: bmi ?? '-',
+        z_score: 'Perlu tabel WHO antropometri sesuai usia',
+      },
+      clinical_summary: {
+        nutritional_status: nutritionalStatus,
+        risk_category: isEmergency ? 'Tinggi' : needsAction ? 'Sedang' : 'Rendah',
+      },
+      posture_analysis: {
+        condition: qualitySharp ? 'Dokumentasi Visual Tersimpan (Perlu Evaluasi Fisik Nakes)' : 'Kualitas Foto Kurang Tajam/Terang',
+        icd10: 'Z00.00',
+      },
+      findings,
+      summary: {
+        status: qualitySharp ? (needsAction ? 'PERLU_PERHATIAN' : 'NORMAL') : 'INVALID',
+        pesan: hasMeasuredBmi
+          ? `IMT terukur ${bmi} kg/m² (${nutritionalStatus}). Konfirmasi dengan tenaga kesehatan untuk tindak lanjut CKG/PKG.`
+          : 'Masukkan hasil pengukuran Tinggi Badan (cm) dan Berat Badan (kg) dari alat ukur fisik untuk kalkulasi IMT akurat.',
+      },
+      urgency_level: urgencyLevel,
+      action_required: isEmergency
+        ? ['Evaluasi Segera di IGD / Fasilitas Kesehatan']
+        : needsAction
+          ? ['Konsultasi Dokter / Puskesmas', 'Pemantauan Gizi & Tanda Vital']
+          : ['Edukasi Gizi Seimbang', 'Pemeriksaan Berkala CKG/PKG'],
+      is_emergency: isEmergency,
+    },
+    markdown_report: markdownReport,
+  };
+}

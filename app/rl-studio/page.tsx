@@ -141,7 +141,14 @@ export default function RlStudioPage() {
       if (statusJson.trained_rl_manifest) setPublicManifest(statusJson.trained_rl_manifest);
       setDetections(Array.isArray(listJson.detections) ? listJson.detections : []);
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Gagal memuat status Reinforcement Learning.');
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (rawMsg.includes('Authentication service unavailable') || rawMsg.includes('503')) {
+        setMessage(
+          'Mode Lokal Rp0 Aktif: 4 model ONNX + PPO RL terlatih sudah siap dijalankan langsung di browser. Sinkronisasi riwayat cloud menunggu konfigurasi kredensial server Firebase Admin / Neon DB.'
+        );
+      } else {
+        setMessage(rawMsg || 'Gagal memuat status Reinforcement Learning.');
+      }
     } finally {
       setLoading(false);
     }

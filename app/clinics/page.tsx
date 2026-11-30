@@ -453,24 +453,27 @@ function ClinicsList() {
         </div>
       )}
 
-      {/* Zero Results Feedback */}
-      {filteredClinics.length === 0 && (
+      {/* Zero Results Feedback (shown only after coordinates are selected) */}
+      {userLat !== null && userLng !== null && !error && filteredClinics.length === 0 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-slate-500 my-6 shadow-sm">
           <AlertCircle className="mx-auto mb-2 text-slate-400" size={32} />
           <h4 className="font-bold text-slate-800 mb-1">Fasilitas Tidak Ditemukan</h4>
           <p className="text-sm text-slate-500 mb-4">
-            Tidak ada klinik gigi atau rumah sakit yang cocok dengan kata kunci &quot;
-            {searchQuery || activeKeyword}&quot;.
+            {searchQuery || activeKeyword !== 'all'
+              ? `Tidak ada klinik gigi atau rumah sakit yang cocok dengan filter "${searchQuery || activeKeyword}".`
+              : 'Belum ada fasilitas kesehatan terdaftar di radius sekitar titik ini pada OpenStreetMap. Coba ketik kota terdekat.'}
           </p>
-          <button
-            onClick={() => {
-              setActiveKeyword('all');
-              setSearchQuery('');
-            }}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm"
-          >
-            Tampilkan Semua Klinik & Rumah Sakit
-          </button>
+          {(searchQuery || activeKeyword !== 'all') && (
+            <button
+              onClick={() => {
+                setActiveKeyword('all');
+                setSearchQuery('');
+              }}
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm"
+            >
+              Tampilkan Semua Klinik &amp; Rumah Sakit
+            </button>
+          )}
         </div>
       )}
 
