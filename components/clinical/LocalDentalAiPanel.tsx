@@ -28,7 +28,7 @@ import { runOnDeviceRlEnsemble, type RlEnsembleSummary } from '@/src/lib/dental-
 import { buildLocalExplanationMarkdown } from '@/src/lib/dental-ai/local-assistant';
 
 export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PEDIATRIC' }) {
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [modelFile, setModelFile] = useState<File | null>(null);
@@ -288,12 +288,14 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
             <strong>Neon DB + Cloudflare R2 + Workers</strong> untuk pelatihan Reinforcement Learning.
           </p>
         </div>
-        <Link
-          href="/rl-studio"
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-sm font-medium hover:bg-indigo-100 transition-colors"
-        >
-          <Database size={16} /> Buka RL Studio
-        </Link>
+        {(role === 'admin' || role === 'doctor') && (
+          <Link
+            href="/dokter"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-sm font-medium hover:bg-indigo-100 transition-colors"
+          >
+            <Database size={16} /> Portal Dokter &amp; RL
+          </Link>
+        )}
       </div>
 
       {/* Photo & Optional Local ONNX Model Inputs */}
