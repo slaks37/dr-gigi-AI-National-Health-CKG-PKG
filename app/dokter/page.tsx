@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import LoginButton from '@/components/LoginButton';
+import NearestClinicFinder from '@/components/NearestClinicFinder';
 
 const PORTAL_MODULES = [
   {
@@ -120,6 +121,18 @@ export default function DokterAdminPortalPage() {
           </div>
 
           <div className="flex items-center gap-3">
+            <Link
+              href="/rl-studio"
+              className="hidden sm:inline-block text-sm font-semibold text-indigo-700 hover:text-indigo-900"
+            >
+              RL Studio
+            </Link>
+            <Link
+              href="/sonri"
+              className="hidden sm:inline-block text-sm font-semibold text-emerald-700 hover:text-emerald-900"
+            >
+              Ruang SONRI
+            </Link>
             {user && (
               <span
                 className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
@@ -155,7 +168,7 @@ export default function DokterAdminPortalPage() {
                 Pusat Kendali Dokter Gigi, SONRI &amp; Reinforcement Learning
               </h1>
               <p className="text-sm text-slate-300 leading-relaxed">
-                Seluruh fitur internal yang sebelumnya tampil di halaman pasien (**RL Studio** &amp; **Ruang SONRI**) kini dipusatkan di halaman khusus `/dokter` ini agar tampilan publik pasien tetap bersih.
+                Seluruh fitur internal yang sebelumnya tampil di halaman pasien (<strong>RL Studio</strong> &amp; <strong>Ruang SONRI</strong>) kini dipusatkan di halaman khusus <code>/dokter</code> ini agar tampilan publik pasien tetap bersih.
               </p>
             </div>
 
@@ -215,6 +228,9 @@ export default function DokterAdminPortalPage() {
             );
           })}
         </section>
+
+        {/* Referral Clinic Lookup */}
+        <NearestClinicFinder />
       </main>
     </div>
   );

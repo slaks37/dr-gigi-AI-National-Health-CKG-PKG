@@ -1,68 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { Stethoscope, MessageSquareText, ShieldCheck, Activity, Settings, Type, Contrast, Globe, Smile, MapPin, Navigation, Search } from 'lucide-react';
+import { Stethoscope, MessageSquareText, ShieldCheck, Activity, Settings, Type, Contrast, Globe, Smile } from 'lucide-react';
 import { useAccessibility } from '../components/AccessibilityProvider';
 import { useLanguage } from '../components/LanguageProvider';
 import { useState } from 'react';
 
 import LoginButton from '../components/LoginButton';
+import NearestClinicFinder from '../components/NearestClinicFinder';
 
 export default function Home() {
-  const router = useRouter();
   const { textSize, setTextSize, highContrast, setHighContrast } = useAccessibility();
   const { language, setLanguage, t } = useLanguage();
   const [showSettings, setShowSettings] = useState(false);
-  const [locationStatus, setLocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  const [location, setLocation] = useState<{ lat: number; lng: number; label?: string } | null>(null);
-  const [quickArea, setQuickArea] = useState('');
-
-  const fallbackNetworkGeolocate = async () => {
-    try {
-      const res = await fetch('/api/geolocate', { cache: 'no-store' });
-      const data = await res.json();
-      if (res.ok && data?.success && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
-        setLocation({ lat: data.lat, lng: data.lng, label: data.city });
-        setLocationStatus('success');
-        return;
-      }
-    } catch {
-      // Ignore network fallback failure and show inline city search
-    }
-    setLocationStatus('error');
-  };
-
-  const requestLocation = () => {
-    setLocationStatus('loading');
-    if (typeof window !== 'undefined' && 'geolocation' in navigator) {
-      try {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            setLocation({
-              lat: Number(position.coords.latitude.toFixed(6)),
-              lng: Number(position.coords.longitude.toFixed(6)),
-              label: 'GPS Perangkat',
-            });
-            setLocationStatus('success');
-          },
-          () => {
-            // Browser GPS blocked (e.g. webview/iframe or OS permission off) -> free network geo fallback!
-            void fallbackNetworkGeolocate();
-          },
-          {
-            enableHighAccuracy: false,
-            timeout: 5000,
-            maximumAge: 60000,
-          }
-        );
-      } catch {
-        void fallbackNetworkGeolocate();
-      }
-    } else {
-      void fallbackNetworkGeolocate();
-    }
-  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-emerald-100 selection:text-emerald-900">
@@ -82,8 +32,8 @@ export default function Home() {
             </button>
             {showSettings && (
               <div className="absolute top-16 right-4 bg-white p-4 rounded-xl shadow-lg border border-slate-200 z-50 w-64">
-                <h3 className="font-bold mb-4">{t('common.accessibility')} & {t('common.language')}</h3>
-                
+                <h3 className="font-bold mb-4">{t('common.accessibility')} &amp; {t('common.language')}</h3>
+
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-sm">
@@ -107,7 +57,7 @@ export default function Home() {
                       <option value="large">{t('common.large')}</option>
                     </select>
                   </div>
-                  
+
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-sm">
                       <Contrast size={16} />
@@ -124,7 +74,7 @@ export default function Home() {
                       className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors"
                     >
                       <Settings size={14} />
-                      <span>Buka Pusat Pengaturan & Integrasi</span>
+                      <span>Buka Pusat Pengaturan &amp; Integrasi</span>
                     </Link>
                   </div>
                 </div>
@@ -150,101 +100,8 @@ export default function Home() {
             </p>
           </div>
 
-          {/* Quick Find Nearest Clinic Banner */}
-          <div className="bg-emerald-50 rounded-2xl p-6 mb-10 border border-emerald-100 flex flex-col md:flex-row items-center justify-between gap-6 overflow-hidden relative">
-            <div className="absolute -right-6 -top-6 text-emerald-200/50 rotate-12 pointer-events-none">
-              <MapPin size={120} />
-            </div>
-            
-            <div className="text-left relative z-10 flex-1">
-              <h2 className="text-xl md:text-2xl font-bold text-emerald-900 flex items-center gap-2 mb-2">
-                <MapPin className="text-emerald-500" size={24} /> 
-                Cari Dental Clinic, Dental & Rumah Sakit Terdekat
-              </h2>
-              <p className="text-emerald-700/80 mb-0">
-                Temukan rekomendasi dental clinic, dokter gigi dental care, dan rumah sakit terdekat di sekitar Anda.
-              </p>
-            </div>
-            
-            <div className="relative z-10 w-full md:w-auto flex flex-col gap-2">
-              {locationStatus === 'idle' && (
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                  <button
-                    onClick={requestLocation}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3 rounded-xl font-bold transition-all shadow-md flex items-center justify-center gap-2 text-sm whitespace-nowrap"
-                  >
-                    <Navigation size={17} />
-                    Deteksi Lokasi Saya
-                  </button>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const q = quickArea.trim();
-                      router.push(q ? `/clinics?area=${encodeURIComponent(q)}` : '/clinics');
-                    }}
-                    className="flex items-center bg-white rounded-xl border border-emerald-200 overflow-hidden shadow-sm"
-                  >
-                    <input
-                      type="text"
-                      value={quickArea}
-                      onChange={(e) => setQuickArea(e.target.value)}
-                      placeholder="Atau ketik kota/daerah..."
-                      className="px-3 py-2.5 text-sm text-slate-800 focus:outline-none w-44"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3 py-2.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-semibold text-xs flex items-center gap-1"
-                    >
-                      <Search size={14} /> Cari
-                    </button>
-                  </form>
-                </div>
-              )}
-              {locationStatus === 'loading' && (
-                <button
-                  disabled
-                  className="w-full md:w-auto bg-emerald-200 text-emerald-800 px-6 py-3 rounded-xl font-bold flex items-center justify-center gap-2 text-sm"
-                >
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-emerald-800"></div>
-                  Mendeteksi Lokasi Gratis...
-                </button>
-              )}
-              {locationStatus === 'success' && location && (
-                <div className="flex flex-col items-end gap-1">
-                  <Link
-                    href={`/clinics?lat=${location.lat}&lng=${location.lng}`}
-                    className="w-full md:w-auto bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl font-bold transition-all shadow-md flex items-center justify-center gap-2 text-sm"
-                  >
-                    Lihat Faskes Terdekat {location.label ? `(${location.label})` : ''} &rarr;
-                  </Link>
-                </div>
-              )}
-              {locationStatus === 'error' && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const q = quickArea.trim();
-                    router.push(q ? `/clinics?area=${encodeURIComponent(q)}` : '/clinics');
-                  }}
-                  className="flex flex-col sm:flex-row items-center gap-2 bg-white border border-emerald-200 p-2.5 rounded-xl shadow-sm"
-                >
-                  <input
-                    type="text"
-                    value={quickArea}
-                    onChange={(e) => setQuickArea(e.target.value)}
-                    placeholder="Ketik kota / kecamatan (mis. Jakarta)..."
-                    className="px-3 py-2 text-sm border rounded-lg text-slate-800 w-56"
-                  />
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold whitespace-nowrap"
-                  >
-                    Cari Faskes Gratis
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
+          {/* Quick Find Nearest Clinic Banner (Rp0 Zero-Key Geolocation + Nominatim Search) */}
+          <NearestClinicFinder className="mb-10" />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 justify-center max-w-4xl mx-auto">
             <Link href="/checkup" className="group relative inline-flex items-center justify-center px-8 py-4 text-base font-medium text-white bg-emerald-600 rounded-xl shadow-lg shadow-emerald-600/20 hover:bg-emerald-700 transition-all hover:-translate-y-1">
@@ -266,7 +123,7 @@ export default function Home() {
           </div>
           <div className="mt-6">
             <Link href="/dashboard" className="text-sm font-medium text-slate-500 hover:text-emerald-600 transition-colors flex items-center justify-center gap-1">
-               {t('common.viewDashboard')} <Activity size={14} />
+              {t('common.viewDashboard')} <Activity size={14} />
             </Link>
           </div>
         </div>
