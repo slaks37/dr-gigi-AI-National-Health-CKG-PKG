@@ -8,7 +8,7 @@
  */
 
 import type { DentalQualityMetrics } from './opencv-quality';
-import { rgbaToChwFloat32 } from './yolo-onnx';
+import { loadBrowserOrt, rgbaToChwFloat32 } from './yolo-onnx';
 
 export const ORAL_CLASSIFIER_LABELS = [
   'Calculus (Karang Gigi)',
@@ -57,10 +57,11 @@ async function loadOrtSession(url: string): Promise<import('onnxruntime-web').In
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes.byteLength < 64) return null;
 
-    const ort = await import('onnxruntime-web');
-    ort.env.wasm.wasmPaths = '/ort/1.30.0/';
-    ort.env.wasm.numThreads = 1;
-    const sess = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+    const ort = await loadBrowserOrt();
+    const sess = await ort.InferenceSession.create(bytes, {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all',
+    });
     sessionCache.set(url, sess);
     return sess;
   } catch {
@@ -120,7 +121,7 @@ export async function runOnDeviceRlEnsemble(params: {
   ]);
 
   if (!sessQual || !sessClf || !sessPpo) return null;
-  const ort = await import('onnxruntime-web');
+  const ort = await loadBrowserOrt();
 
   // 1. Run QualityGate-MLP
   const qVec = new Float32Array([

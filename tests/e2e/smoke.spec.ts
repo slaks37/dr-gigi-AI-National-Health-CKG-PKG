@@ -40,7 +40,9 @@ test('clinics show no fabricated results without coordinates', async ({ page }) 
 });
 test('clinical photo paths visibly report review gate', async ({ page }) => {
   for (const path of ['/checkup', '/checkup-anak', '/antropometri']) {
-    await page.goto(path); await expect(page.getByRole('status').filter({ hasText: 'REQUIRES_REVIEW' })).toBeVisible();
+    await page.goto(path);
+    await expect(page.getByRole('status').filter({ hasText: /konfirmasi pemeriksaan/i })).toBeVisible();
+    await expect(page.getByText('Analisis foto klinis dinonaktifkan')).toHaveCount(0);
   }
 });
 

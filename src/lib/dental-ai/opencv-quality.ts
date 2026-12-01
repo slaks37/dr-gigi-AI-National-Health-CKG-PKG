@@ -72,74 +72,86 @@ declare global {
   }
 }
 
-let openCvLoadPromise: Promise<OpenCvRuntime | null> | null = null;
+let openCvLoadPromise: Promise<{ runtime: OpenCvRuntime | null }> | null = null;
+
+function stripEmscriptenThenTrap(cvObj: unknown): void {
+  // CRITICAL: OpenCV.js (Emscripten MODULARIZE) defines `cv.then = fn`, which causes
+  // V8's Promise resolution procedure (`resolve(window.cv)`) to enter an infinite
+  // microtask loop ("Page Unresponsive") unless `.then` is removed and wrapped!
+  if (cvObj && typeof cvObj === 'object' && 'then' in cvObj) {
+    try {
+      delete (cvObj as Record<string, unknown>).then;
+    } catch {
+      try {
+        (cvObj as Record<string, unknown>).then = undefined;
+      } catch {
+        // ignore non-configurable property; wrapper object still prevents Promise assimilation
+      }
+    }
+  }
+}
 
 function isOpenCvReady(cv: OpenCvWindowGlobal | undefined): cv is OpenCvRuntime {
   return Boolean(cv && typeof cv.matFromImageData === 'function' && typeof cv.Laplacian === 'function' && typeof cv.meanStdDev === 'function');
 }
 
 /**
- * Lazily loads OpenCV.js in the browser. Returns null on SSR, offline failure, or timeout
- * so callers seamlessly fall back to the deterministic RGBA Laplacian implementation.
+ * Lazily loads external OpenCV.js ONLY if already present on `window.cv` or explicitly
+ * configured via `NEXT_PUBLIC_OPENCV_JS_URL`. Otherwise returns `null` immediately (0ms)
+ * so the built-in TypedArray 3x3 Laplacian OpenCV-equivalent engine runs in <3ms without
+ * downloading a 10.5 MB script or blocking the browser main thread.
  */
-export async function loadOpenCv(timeoutMs = 8_000): Promise<OpenCvRuntime | null> {
+export async function loadOpenCv(timeoutMs = 5_000): Promise<OpenCvRuntime | null> {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
-  if (isOpenCvReady(window.cv)) return window.cv;
-  if (openCvLoadPromise) return openCvLoadPromise;
+  if (isOpenCvReady(window.cv)) {
+    stripEmscriptenThenTrap(window.cv);
+    return window.cv;
+  }
 
-  const scriptUrl =
-    process.env.NEXT_PUBLIC_OPENCV_JS_URL?.trim() ||
-    'https://docs.opencv.org/4.10.0/opencv.js';
+  const explicitUrl = process.env.NEXT_PUBLIC_OPENCV_JS_URL?.trim();
+  if (!explicitUrl) {
+    // Fast path: avoid 10.5 MB synchronous Emscripten compile on the main thread
+    return null;
+  }
 
-  openCvLoadPromise = new Promise<OpenCvRuntime | null>((resolve) => {
-    let settled = false;
-    const finish = (runtime: OpenCvRuntime | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(runtime);
-    };
+  if (!openCvLoadPromise) {
+    openCvLoadPromise = new Promise<{ runtime: OpenCvRuntime | null }>((resolve) => {
+      let settled = false;
+      const finish = (runtime: OpenCvRuntime | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (runtime) stripEmscriptenThenTrap(runtime);
+        // Resolve a plain non-thenable wrapper object so Promise assimilation NEVER calls cv.then()
+        resolve({ runtime });
+      };
 
-    const timer = setTimeout(() => finish(null), timeoutMs);
+      const timer = setTimeout(() => finish(null), timeoutMs);
 
-    const existing = document.querySelector<HTMLScriptElement>('script[data-opencv-js="true"]');
-    if (existing) {
-      if (isOpenCvReady(window.cv)) {
-        finish(window.cv);
-        return;
-      }
-      const prevInit = window.cv?.onRuntimeInitialized;
-      if (window.cv) {
-        window.cv.onRuntimeInitialized = () => {
-          prevInit?.();
-          finish(isOpenCvReady(window.cv) ? window.cv : null);
-        };
-      }
-      return;
-    }
+      const script = document.createElement('script');
+      script.src = explicitUrl;
+      script.async = true;
+      script.dataset.opencvJs = 'true';
+      script.onerror = () => finish(null);
+      script.onload = () => {
+        if (isOpenCvReady(window.cv)) {
+          finish(window.cv);
+          return;
+        }
+        if (window.cv) {
+          window.cv.onRuntimeInitialized = () => {
+            finish(isOpenCvReady(window.cv) ? window.cv : null);
+          };
+        } else {
+          finish(null);
+        }
+      };
+      document.head.appendChild(script);
+    });
+  }
 
-    const script = document.createElement('script');
-    script.src = scriptUrl;
-    script.async = true;
-    script.dataset.opencvJs = 'true';
-    script.onerror = () => finish(null);
-    script.onload = () => {
-      if (isOpenCvReady(window.cv)) {
-        finish(window.cv);
-        return;
-      }
-      if (window.cv) {
-        window.cv.onRuntimeInitialized = () => {
-          finish(isOpenCvReady(window.cv) ? window.cv : null);
-        };
-      } else {
-        finish(null);
-      }
-    };
-    document.head.appendChild(script);
-  });
-
-  return openCvLoadPromise;
+  const wrapped = await openCvLoadPromise;
+  return wrapped.runtime;
 }
 
 function evaluateMetrics(
@@ -370,11 +382,12 @@ export async function analyzeDentalPhotoQuality(
         const brightnessMean = grayMean.data64F[0] ?? 0;
         const contrastStdDev = grayStd.data64F[0] ?? 0;
 
-        return computeImageQualityFromRgba(imageData.data, origW, origH, thresholds, 'opencv-js', {
+        const computed = computeImageQualityFromRgba(imageData.data, w, h, thresholds, 'opencv-js', {
           sharpnessScore,
           brightnessMean,
           contrastStdDev,
         });
+        return { ...computed, width: origW, height: origH };
       } catch {
         // Fall through cleanly to Canvas fallback if OpenCV WASM throws on a specific frame
       } finally {
@@ -389,7 +402,28 @@ export async function analyzeDentalPhotoQuality(
     }
   }
 
-  return computeImageQualityFromRgba(imageData.data, origW, origH, thresholds, 'canvas-fallback');
+  // Evaluate 3x3 Laplacian variance on the downsampled (w x h) buffer while preserving original dimensions for resolution gate
+  const base = computeImageQualityFromRgba(imageData.data, w, h, {
+    ...thresholds,
+    minWidth: Math.min(thresholds.minWidth, w),
+    minHeight: Math.min(thresholds.minHeight, h),
+  }, 'canvas-fallback');
+  if (origW < thresholds.minWidth || origH < thresholds.minHeight) {
+    return evaluateMetrics(
+      {
+        engine: 'canvas-fallback',
+        width: origW,
+        height: origH,
+        sharpnessScore: base.sharpnessScore,
+        brightnessMean: base.brightnessMean,
+        contrastStdDev: base.contrastStdDev,
+        glareRatio: base.glareRatio,
+        oralColorScore: base.oralColorScore,
+      },
+      thresholds
+    );
+  }
+  return { ...base, width: origW, height: origH };
 }
 
 async function loadHtmlImage(source: File | string | HTMLImageElement): Promise<HTMLImageElement> {

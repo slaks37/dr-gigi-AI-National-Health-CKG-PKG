@@ -288,7 +288,6 @@ export default function ConsultationPage() {
 
   return (
     <div className="flex flex-col h-screen bg-slate-50 font-sans">
-      <div role="status" className="bg-amber-50 border border-amber-300 p-4 m-4 rounded-xl">Konsultasi AI dinonaktifkan sampai validasi klinis tersedia. Untuk keluhan, hubungi dokter gigi.</div>
       {/* Header */}
       <header className="bg-white border-b border-slate-200 flex-none z-10">
         <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">

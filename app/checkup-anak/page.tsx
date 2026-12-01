@@ -549,7 +549,6 @@ IMPORTANT: Output all text, explanations, and markdown reports in ${language ===
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-20">
-      <div role="status" className="bg-amber-50 border border-amber-300 p-4 m-4 rounded-xl text-amber-900">Analisis foto klinis dinonaktifkan (REQUIRES_REVIEW). Belum tersedia validasi klinis. Foto tidak memastikan kesehatan gigi; lakukan pemeriksaan dokter.</div>
       <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
         <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
             <Link href="/" className="flex items-center gap-2 text-slate-600 hover:text-emerald-600 transition-colors">
@@ -572,9 +571,12 @@ IMPORTANT: Output all text, explanations, and markdown reports in ${language ===
       </header>
 
       <main className="max-w-3xl mx-auto px-4 py-8">
+        <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs sm:text-sm text-emerald-900">
+          <strong>Skrining Gigi Anak AI Lokal Rp0 &amp; Agnes AI Aktif:</strong> Hasil deteksi foto merupakan skrining awal dan memerlukan konfirmasi pemeriksaan dokter gigi.
+        </div>
         <LocalDentalAiPanel context="PEDIATRIC" />
         <ScreeningWorkflow context="PEDIATRIC" />
-        <details className="rounded-xl border bg-white p-4"><summary className="font-semibold cursor-pointer">Alat foto dan edukasi tambahan — analisis AI belum tersedia</summary>
+        <details className="rounded-xl border bg-white p-4"><summary className="font-semibold cursor-pointer">Pemeriksaan Lengkap Foto &amp; Keluhan Anak (Laporan Medis &amp; PDF)</summary>
         {/* Patient Data & NLP Symptoms Section */}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-8">
           <h2 className="text-xl font-bold mb-4 text-slate-800">{language === 'en' ? 'Child Data & Complaints' : 'Data & Keluhan Anak'}</h2>

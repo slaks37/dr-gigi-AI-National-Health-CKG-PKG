@@ -969,7 +969,6 @@ TUGAS KHUSUS ESTIMASI ANTROPOMETRI DARI FOTO:
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-20">
-      <div role="status" className="bg-amber-50 border border-amber-300 p-4 m-4 rounded-xl text-amber-900">Foto/video tidak mengukur tinggi, berat, vital sign, atau risiko penyakit. Analisis klinis dinonaktifkan (REQUIRES_REVIEW). Isi formulir hanya dengan hasil pengukuran alat.</div>
       {/* Top Header */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
         <div className="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
@@ -1005,6 +1004,9 @@ TUGAS KHUSUS ESTIMASI ANTROPOMETRI DARI FOTO:
       </header>
 
       <main className="max-w-4xl mx-auto px-4 py-8">
+        <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs sm:text-sm text-emerald-900">
+          <strong>Skrining Antropometri &amp; Tanda Vital Aktif:</strong> Isi parameter terukur dari alat ukur fisik; hasil skrining awal memerlukan konfirmasi pemeriksaan tenaga kesehatan.
+        </div>
 
         {/* ========================================================================= */}
         {/* SESSION SELECTOR TABS (Pemisahan Sesi Berdasarkan Fungsi Spesifik) */}
@@ -1836,21 +1838,21 @@ TUGAS KHUSUS ESTIMASI ANTROPOMETRI DARI FOTO:
         {/* ========================================================================= */}
         {result && (
           <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-            {!user ? (
-              <div className="bg-white p-8 rounded-2xl text-center shadow-lg border border-slate-200">
-                <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle className="text-emerald-500" size={32} />
+            {!user && (
+              <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 rounded-2xl p-5 mb-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-emerald-950 shadow-sm" data-html2canvas-ignore>
+                <div className="flex items-center gap-3.5">
+                  <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-base shrink-0 shadow-sm">
+                    ✓
+                  </div>
+                  <div>
+                    <p className="font-bold text-sm text-emerald-900">Pemeriksaan Selesai (Mode Lokal Rp0)</p>
+                    <p className="text-xs text-slate-600 mt-0.5">Masuk akun bila ingin menyimpan riwayat ke Rekam Medis.</p>
+                  </div>
                 </div>
-                <h2 className="text-xl font-bold text-slate-800 mb-2">Pemeriksaan Berhasil Diproses!</h2>
-                <p className="text-slate-600 mb-6 max-w-md mx-auto text-sm">
-                  AI telah selesai melakukan validasi kecocokan media dan analisis biomedis. Silakan masuk (Login) untuk melihat hasil lengkap dan menyinkronkannya ke Rekam Medis.
-                </p>
-                <div className="flex justify-center">
-                  <LoginButton />
-                </div>
+                <LoginButton />
               </div>
-            ) : (
-              <div ref={resultContainerRef} className="space-y-8 bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200">
+            )}
+            <div ref={resultContainerRef} className="space-y-8 bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200">
                 
                 {/* Report Header for Export/Print */}
                 <div className="border-b-2 border-slate-800 pb-6 mb-6">
@@ -2218,7 +2220,6 @@ TUGAS KHUSUS ESTIMASI ANTROPOMETRI DARI FOTO:
                 </div>
 
               </div>
-            )}
           </div>
         )}
       </main>

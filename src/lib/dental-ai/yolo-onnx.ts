@@ -410,6 +410,25 @@ async function fetchModelBytes(
   }
 }
 
+let cachedOrtModule: typeof import('onnxruntime-web') | null = null;
+
+export async function loadBrowserOrt(): Promise<typeof import('onnxruntime-web')> {
+  if (cachedOrtModule) return cachedOrtModule;
+  if (typeof window !== 'undefined') {
+    const runtimePath = '/ort/1.30.0/ort.webgpu.bundle.min.mjs';
+    const ort = (await import(/* webpackIgnore: true */ runtimePath)) as typeof import('onnxruntime-web');
+    ort.env.wasm.wasmPaths = new URL('/ort/1.30.0/', window.location.origin).href;
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.proxy = false;
+    cachedOrtModule = ort;
+    return ort;
+  }
+  const ort = await import('onnxruntime-web');
+  ort.env.wasm.numThreads = 1;
+  cachedOrtModule = ort;
+  return ort;
+}
+
 async function getOrCreateOnnxSession(
   bytes: Uint8Array,
   key: string
@@ -418,26 +437,12 @@ async function getOrCreateOnnxSession(
     return activeSession;
   }
 
-  const ort = await import('onnxruntime-web');
-  ort.env.wasm.wasmPaths = '/ort/1.30.0/';
-  ort.env.wasm.numThreads = 1;
-
-  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
-  let session: import('onnxruntime-web').InferenceSession;
-  let engine: 'onnx-webgpu' | 'onnx-wasm' = 'onnx-wasm';
-
-  if (hasWebGpu) {
-    try {
-      session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu', 'wasm'] });
-      engine = 'onnx-webgpu';
-    } catch {
-      session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
-      engine = 'onnx-wasm';
-    }
-  } else {
-    session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
-    engine = 'onnx-wasm';
-  }
+  const ort = await loadBrowserOrt();
+  const session = await ort.InferenceSession.create(bytes, {
+    executionProviders: ['wasm'],
+    graphOptimizationLevel: 'all',
+  });
+  const engine: 'onnx-webgpu' | 'onnx-wasm' = 'onnx-wasm';
 
   const inputName = session.inputNames[0] || 'images';
   activeSession = { key, engine, session, inputName, inputSize: 640 };
@@ -582,7 +587,7 @@ export async function runLocalYoloDentalDetection(
   const loadedModel = await fetchModelBytes({ modelFile: options.modelFile, modelUrl: options.modelUrl });
 
   if (loadedModel) {
-    const ort = await import('onnxruntime-web');
+    const ort = await loadBrowserOrt();
     const cached = await getOrCreateOnnxSession(loadedModel.bytes, loadedModel.key);
     const inputTensor = new ort.Tensor('float32', rgbaToChwFloat32(letterboxData, inputSize), [1, 3, inputSize, inputSize]);
     const outputs = await cached.session.run({ [cached.inputName]: inputTensor });

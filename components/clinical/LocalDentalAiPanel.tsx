@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import ReactMarkdown from 'react-markdown';
 import {
   Camera,
   CheckCircle2,
@@ -503,9 +504,11 @@ export default function LocalDentalAiPanel({ context }: { context: 'ADULT' | 'PE
       {agnesSummary && (
         <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-2">
           <h3 className="font-semibold text-sm text-indigo-900 flex items-center gap-1.5">
-            <Sparkles size={15} /> Ringkasan Edukatif Agnes AI
+            <Sparkles size={15} /> Ringkasan Edukatif AI Lokal &amp; Agnes AI
           </h3>
-          <div className="text-sm text-slate-800 whitespace-pre-wrap">{agnesSummary}</div>
+          <div className="prose prose-sm max-w-none text-slate-800">
+            <ReactMarkdown>{agnesSummary}</ReactMarkdown>
+          </div>
         </div>
       )}
 
